@@ -1,7 +1,7 @@
 import { Chip, ProgressCircle, ProgressCircleFillCircle, ProgressCircleTrack, ProgressCircleTrackCircle, Tooltip, TooltipContent, TooltipTrigger, toast } from "@heroui/react";
 import { Clock, Download, Metronome, Music2, Pause, Play } from "lucide-react";
 
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 
 import { checkDirExists, checkFileExists, createPlaceholder, IN_TAURI, IS_WINDOWS, WINDOWS_MAX_PATH, writeSampleFile } from "../../native";
@@ -10,7 +10,7 @@ import { join } from "@tauri-apps/api/path";
 import { cfg } from "../../config";
 import { DRAG_PREVIEW_ICON } from "../../dragIcon";
 import { errorMessage } from "../../errors";
-import { usePlayer, usePlayerProgress } from "../player";
+import { useIsCurrentPlayer, useIsCurrentPlaying, usePlayerActions } from "../player";
 import { packOf, trackOf } from "../sampleTrack";
 import { SpliceTag } from "../../splice/entities";
 import { SpliceSample, SpliceSamplePack } from "../../splice/api";
@@ -45,19 +45,18 @@ async function resolveDragPath(pack: SpliceSamplePack, sample: SpliceSample, sam
 /**
  * Provides a view describing a Splice sample.
  */
-export default function SampleListEntry(
+function SampleListEntryView(
   { sample, selected, onToggleSelected, onTagClick, onPackClick }: {
     sample: SpliceSample,
     selected: boolean,
-    onToggleSelected: () => void,
+    onToggleSelected: (uuid: string) => void,
     onTagClick: TagClickHandler,
     onPackClick: PackClickHandler
   }
 ) {
-  const player = usePlayer();
-  const isCurrent = player.isCurrent(sample.uuid);
-  const playing = isCurrent && player.playing;
-  const progress = usePlayerProgress(isCurrent);
+  const player = usePlayerActions();
+  const isCurrent = useIsCurrentPlayer(sample.uuid);
+  const playing = useIsCurrentPlaying(sample.uuid);
   const [fgLoading, setFgLoading] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -201,7 +200,7 @@ export default function SampleListEntry(
       <input
         type="checkbox"
         checked={selected}
-        onChange={onToggleSelected}
+        onChange={() => onToggleSelected(sample.uuid)}
         aria-label={`Select ${sample.name}`}
         data-draggable="false"
         className="size-4 shrink-0 cursor-pointer"
@@ -224,6 +223,7 @@ export default function SampleListEntry(
               <img
                 src={packCover} alt={pack.name}
                 width={36} height={36}
+                loading="lazy" decoding="async"
                 className="rounded-sm object-cover"
                 draggable={false}
               />
@@ -231,7 +231,8 @@ export default function SampleListEntry(
           </TooltipTrigger>
           <TooltipContent>
             <div className="flex flex-col gap-2 p-3 max-w-40">
-              <img src={packCover} alt={pack.name} width={128} height={128} className="rounded-lg" />
+              <img src={packCover} alt={pack.name} width={128} height={128}
+                loading="lazy" decoding="async" className="rounded-lg" />
               <span className="text-sm font-medium">{pack.name}</span>
               <span className="text-xs text-muted text-balance">Click to show samples from this pack</span>
             </div>
@@ -304,7 +305,7 @@ export default function SampleListEntry(
       {waveformUrl &&
         <Waveform
           src={waveformUrl}
-          progress={progress}
+          active={isCurrent}
           onSeek={handleSeek}
           className="w-40 h-10 shrink-0"
         />}
@@ -335,3 +336,5 @@ export default function SampleListEntry(
     </div>
   );
 }
+
+export default memo(SampleListEntryView);

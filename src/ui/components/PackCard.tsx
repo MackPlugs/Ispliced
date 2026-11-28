@@ -1,12 +1,14 @@
+import { memo } from "react";
 import { SpliceSamplePack } from "../../splice/api";
 import { packDetails } from "../packDetails";
 
-export default function PackCard({ pack, onOpen, onDownload, downloading, downloadDisabled }: {
+function PackCard({ pack, onOpen, onDownload, downloading, downloadDisabled, eager = false }: {
   pack: SpliceSamplePack;
   onOpen: (pack: SpliceSamplePack) => void;
   onDownload: (pack: SpliceSamplePack) => void;
   downloading: boolean;
   downloadDisabled: boolean;
+  eager?: boolean;
 }) {
   return (
     <div className="rounded-2xl overflow-hidden bg-surface-secondary">
@@ -16,6 +18,8 @@ export default function PackCard({ pack, onOpen, onDownload, downloading, downlo
                  transition-colors hover:bg-surface-tertiary focus-visible:outline-2 focus-visible:outline-accent">
       <img src={pack.files.find(file => file.asset_file_type_slug == "cover_image")?.url || "/img/missing-cover.png"}
         alt={`${pack.name} artwork`} draggable={false}
+        width={400} height={400} loading={eager ? "eager" : "lazy"} decoding="async"
+        fetchPriority={eager ? "high" : "auto"}
         onError={event => { event.currentTarget.onerror = null; event.currentTarget.src = "/img/missing-cover.png"; }}
         className="aspect-square w-full object-cover" />
       <div className="p-4 space-y-1">
@@ -31,3 +35,5 @@ export default function PackCard({ pack, onOpen, onDownload, downloading, downlo
     </div>
   );
 }
+
+export default memo(PackCard);

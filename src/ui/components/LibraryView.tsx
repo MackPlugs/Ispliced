@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button, InputGroup, InputGroupInput, InputGroupPrefix, ListBox, ListBoxItem,
   ListBoxItemIndicator, Popover, PopoverContent, PopoverDialog,
@@ -23,6 +23,7 @@ import {
   filterLibrary, sortLibrary, uniqueInstruments, uniqueKeys,
 } from "../libraryFilters";
 import { useCollections } from "../useCollections";
+import { useStableCallback } from "../useStableCallback";
 
 const KINDS = [
   { id: "loop", name: "Loops" },
@@ -30,12 +31,16 @@ const KINDS = [
   { id: "other", name: "Other" },
 ] as const;
 
+/** Keeps the table DOM bounded for libraries with thousands of files. */
+const LIBRARY_PAGE_SIZE = 200;
+
 export default function LibraryView() {
   const [index, setIndex] = useState<LibraryIndex | null>(null);
   const [filters, setFilters] = useState<LibraryFilters>(EMPTY_LIBRARY_FILTERS);
   const [sort, setSort] = useState<LibrarySort>(DEFAULT_LIBRARY_SORT);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
   const [collectionId, setCollectionId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
   const [newCollection, setNewCollection] = useState("");
   const [scanning, setScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
@@ -74,9 +79,19 @@ export default function LibraryView() {
   }, []);
 
   const duplicates = useMemo(() => duplicateCounts(index?.entries ?? []), [index]);
-  const collection = collections.find(entry => entry.id === collectionId) ?? null;
+  const collection = useMemo(
+    () => collections.find(entry => entry.id === collectionId) ?? null,
+    [collections, collectionId],
+  );
   const knownPaths = useMemo(() => new Set((index?.entries ?? []).map(entry => entry.path)), [index]);
-  const missing = collection == null ? [] : missingPaths(collection, knownPaths);
+  const missing = useMemo(
+    () => (collection == null ? [] : missingPaths(collection, knownPaths)),
+    [collection, knownPaths],
+  );
+  const favorites = useMemo(
+    () => (index?.entries ?? []).filter(entry => entry.favorite).length,
+    [index],
+  );
 
   const entries = useMemo(() => {
     const matched = filterLibrary(index?.entries ?? [], filters, duplicates);
@@ -86,8 +101,23 @@ export default function LibraryView() {
     return sortLibrary(matched.filter(entry => saved.has(entry.path)), sort);
   }, [index, filters, duplicates, collection, sort]);
 
+  const pageCount = Math.max(1, Math.ceil(entries.length / LIBRARY_PAGE_SIZE));
+  const safePage = Math.min(page, pageCount);
+  const visibleEntries = useMemo(
+    () => entries.slice((safePage - 1) * LIBRARY_PAGE_SIZE, safePage * LIBRARY_PAGE_SIZE),
+    [entries, safePage],
+  );
+
   const instruments = useMemo(() => uniqueInstruments(index?.entries ?? []), [index]);
   const keys = useMemo(() => uniqueKeys(index?.entries ?? []), [index]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filters, sort, collectionId]);
+
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
 
   async function scan() {
     const folder = cfg().sampleDir;
@@ -98,6 +128,7 @@ export default function LibraryView() {
     setScanProgress(null);
     try {
       setIndex(await scanLibrary(folder));
+      setPage(1);
     } catch (err) {
       const message = errorMessage(err);
       if (message.includes("cancelled")) {
@@ -112,16 +143,16 @@ export default function LibraryView() {
     }
   }
 
-  function toggleFavorite(entry: LibraryEntry) {
+  const toggleFavorite = useStableCallback((entry: LibraryEntry) => {
     favoriteQueue.current = favoriteQueue.current
       .then(() => setLibraryFavorite(entry.path, !entry.favorite))
       .then(setIndex)
       .catch(error => {
         toast.danger("Could not update favourites", { description: errorMessage(error) });
       });
-  }
+  });
 
-  async function showSimilar(entry: LibraryEntry, mode = similarMode) {
+  const showSimilar = useStableCallback(async (entry: LibraryEntry, mode: SimilarMode = similarMode) => {
     setSimilarTo(entry);
     setSimilar([]);
     setSimilarLoading(true);
@@ -133,21 +164,21 @@ export default function LibraryView() {
     } finally {
       setSimilarLoading(false);
     }
-  }
+  });
 
   function changeSimilarMode(mode: SimilarMode) {
     setSimilarMode(mode);
     if (similarTo != null) void showSimilar(similarTo, mode);
   }
 
-  function toggleSelected(path: string) {
+  const toggleSelected = useCallback((path: string) => {
     setSelectedPaths(current => {
       const next = new Set(current);
       if (next.has(path)) next.delete(path);
       else next.add(path);
       return next;
     });
-  }
+  }, []);
 
   function createCollection() {
     const created = create(newCollection);
@@ -331,7 +362,7 @@ export default function LibraryView() {
           : index == null
             ? "No scan yet. Scan your sample folder to index what you have downloaded."
             : `${entries.length} of ${index.entries.length} files · `
-              + `${index.entries.filter(entry => entry.favorite).length} favourites · `
+              + `${favorites} favourites · `
               + `${duplicates.size} duplicate groups · `
               + `scanned ${new Date(index.scannedAt * 1000).toLocaleString()}`}
       </p>
@@ -346,7 +377,7 @@ export default function LibraryView() {
 
       {index != null && index.entries.length > 0 &&
         <LibraryTable
-          entries={entries}
+          entries={visibleEntries}
           duplicates={duplicates}
           sort={sort}
           selected={selectedPaths}
@@ -355,6 +386,23 @@ export default function LibraryView() {
           onToggleFavorite={toggleFavorite}
           onSimilar={showSimilar}
         />}
+
+      {entries.length > LIBRARY_PAGE_SIZE &&
+        <div className="flex items-center justify-between gap-3 px-1 text-sm text-muted">
+          <span>
+            Showing {(safePage - 1) * LIBRARY_PAGE_SIZE + 1}–
+            {Math.min(entries.length, safePage * LIBRARY_PAGE_SIZE)} of {entries.length}
+          </span>
+          <div className="flex items-center gap-2">
+            <Button size="sm" variant="outline"
+              isDisabled={safePage <= 1}
+              onClick={() => setPage(value => Math.max(1, value - 1))}>Previous</Button>
+            <span>Page {safePage} of {pageCount}</span>
+            <Button size="sm" variant="outline"
+              isDisabled={safePage >= pageCount}
+              onClick={() => setPage(value => Math.min(pageCount, value + 1))}>Next</Button>
+          </div>
+        </div>}
     </div>
   );
 }
@@ -393,63 +441,17 @@ function LibraryTable({ entries, duplicates, sort, selected, onSort, onToggleSel
           </tr>
         </thead>
         <tbody>
-          {entries.map(entry => {
-            const group = entry.hash ? (duplicates.get(entry.hash) ?? 0) : 0;
-
-            return (
-              <tr
-                key={entry.path}
-                onMouseDown={() => drag(entry.path)}
-                className="cursor-grab select-none hover:bg-surface-secondary"
-              >
-                <td className="w-8">
-                  <input type="checkbox" checked={selected.has(entry.path)}
-                    onChange={() => onToggleSelected(entry.path)}
-                    aria-label={`Select ${entry.name}`} data-draggable="false"
-                    onMouseDown={event => event.stopPropagation()}
-                    className="size-4 cursor-pointer" />
-                </td>
-                <td className="w-8">
-                  <button
-                    type="button"
-                    aria-label={entry.favorite
-                      ? `Remove ${entry.name} from favourites`
-                      : `Add ${entry.name} to favourites`}
-                    onMouseDown={event => event.stopPropagation()}
-                    onClick={() => onToggleFavorite(entry)}
-                    className="cursor-pointer text-muted hover:text-foreground"
-                  >
-                    <Star className="size-4" fill={entry.favorite ? "currentColor" : "none"} />
-                  </button>
-                </td>
-
-                <td className="max-w-[22rem] truncate py-1.5" title={entry.path}>
-                  {entry.name}
-                  {group > 1 &&
-                    <span className="ms-2 rounded bg-surface-tertiary px-1.5 py-0.5 text-xs text-muted">×{group}</span>}
-                </td>
-
-                <td className="max-w-[12rem] truncate text-muted">{entry.pack || "—"}</td>
-                <td className="text-muted">{entry.instrument || "—"}</td>
-                <td className="text-muted">{kindLabel(entry.kind)}</td>
-                <td className="tabular-nums">{entry.key ?? "—"}</td>
-                <td className="tabular-nums">{entry.bpm ?? "—"}</td>
-                <td className="tabular-nums text-muted">{formatDuration(entry.durationMs)}</td>
-
-                <td className="w-10">
-                  <button
-                    type="button"
-                    aria-label={`Find sounds similar to ${entry.name}`}
-                    onMouseDown={event => event.stopPropagation()}
-                    onClick={() => onSimilar(entry)}
-                    className="cursor-pointer text-muted hover:text-foreground"
-                  >
-                    <AudioLines className="size-4" />
-                  </button>
-                </td>
-              </tr>
-            );
-          })}
+          {entries.map(entry => (
+            <LibraryRow
+              key={entry.path}
+              entry={entry}
+              duplicateCount={entry.hash ? (duplicates.get(entry.hash) ?? 0) : 0}
+              selected={selected.has(entry.path)}
+              onToggleSelected={onToggleSelected}
+              onToggleFavorite={onToggleFavorite}
+              onSimilar={onSimilar}
+            />
+          ))}
         </tbody>
       </table>
 
@@ -459,6 +461,68 @@ function LibraryTable({ entries, duplicates, sort, selected, onSort, onToggleSel
     </div>
   );
 }
+
+const LibraryRow = memo(function LibraryRow({ entry, duplicateCount, selected, onToggleSelected, onToggleFavorite, onSimilar }: {
+  entry: LibraryEntry;
+  duplicateCount: number;
+  selected: boolean;
+  onToggleSelected: (path: string) => void;
+  onToggleFavorite: (entry: LibraryEntry) => void;
+  onSimilar: (entry: LibraryEntry) => void;
+}) {
+  return (
+    <tr
+      onMouseDown={() => drag(entry.path)}
+      className="cursor-grab select-none hover:bg-surface-secondary"
+    >
+      <td className="w-8">
+        <input type="checkbox" checked={selected}
+          onChange={() => onToggleSelected(entry.path)}
+          aria-label={`Select ${entry.name}`} data-draggable="false"
+          onMouseDown={event => event.stopPropagation()}
+          className="size-4 cursor-pointer" />
+      </td>
+      <td className="w-8">
+        <button
+          type="button"
+          aria-label={entry.favorite
+            ? `Remove ${entry.name} from favourites`
+            : `Add ${entry.name} to favourites`}
+          onMouseDown={event => event.stopPropagation()}
+          onClick={() => onToggleFavorite(entry)}
+          className="cursor-pointer text-muted hover:text-foreground"
+        >
+          <Star className="size-4" fill={entry.favorite ? "currentColor" : "none"} />
+        </button>
+      </td>
+
+      <td className="max-w-[22rem] truncate py-1.5" title={entry.path}>
+        {entry.name}
+        {duplicateCount > 1 &&
+          <span className="ms-2 rounded bg-surface-tertiary px-1.5 py-0.5 text-xs text-muted">×{duplicateCount}</span>}
+      </td>
+
+      <td className="max-w-[12rem] truncate text-muted">{entry.pack || "—"}</td>
+      <td className="text-muted">{entry.instrument || "—"}</td>
+      <td className="text-muted">{kindLabel(entry.kind)}</td>
+      <td className="tabular-nums">{entry.key ?? "—"}</td>
+      <td className="tabular-nums">{entry.bpm ?? "—"}</td>
+      <td className="tabular-nums text-muted">{formatDuration(entry.durationMs)}</td>
+
+      <td className="w-10">
+        <button
+          type="button"
+          aria-label={`Find sounds similar to ${entry.name}`}
+          onMouseDown={event => event.stopPropagation()}
+          onClick={() => onSimilar(entry)}
+          className="cursor-pointer text-muted hover:text-foreground"
+        >
+          <AudioLines className="size-4" />
+        </button>
+      </td>
+    </tr>
+  );
+});
 
 function SortHeader({ column, label, sort, onSort }: {
   column: LibrarySortColumn;

@@ -78,15 +78,16 @@ export default function ResultsPane({
                         ${searchLoading ? "opacity-50 pointer-events-none" : ""}`}
         >
           {view === "packs"
-            ? packs.map(pack =>
+            ? packs.map((pack, index) =>
                 <PackCard key={pack.uuid} pack={pack} onOpen={onPackClick}
                   onDownload={onDownloadPack}
                   downloading={downloadingPackId === pack.uuid}
-                  downloadDisabled={downloadingPackId !== null} />)
+                  downloadDisabled={downloadingPackId !== null}
+                  eager={index < 8} />)
             : results.map(sample =>
                 <SampleListEntry key={sample.uuid} sample={sample}
                   selected={selectedSamples.has(sample.uuid)}
-                  onToggleSelected={() => onToggleSample(sample.uuid)}
+                  onToggleSelected={onToggleSample}
                   onTagClick={onTagClick} onPackClick={onPackClick} />)}
         </div>
 

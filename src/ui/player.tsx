@@ -4,6 +4,7 @@ import { cfg, mutateCfg } from "../config";
 import { DEFAULT_BPM, clampBpm, tempoRate } from "./tempo";
 import { getPlayerProgress, setPlayerProgress, subscribeToProgress } from "./playerClock";
 import { fractionOf, resumeFraction } from "./playbackPosition";
+import { getPlayerStatus, setPlayerStatus, subscribeToPlayerStatus } from "./playerStatus";
 
 const DEFAULT_VOLUME = 0.8;
 const SETTINGS_SAVE_DELAY_MS = 300;
@@ -16,14 +17,7 @@ export type PlayingTrack = {
   bpm: number | null;
 };
 
-type PlayerContextValue = {
-  track: PlayingTrack | null;
-  playing: boolean;
-  volume: number;
-  tempoLock: boolean;
-  targetBpm: number;
-  loop: boolean;
-  alternate: PlayingTrack | null;
+type PlayerActions = {
   play: (track: PlayingTrack, audio: Blob, startAt?: number) => Promise<void>;
   toggle: () => void;
   pause: () => void;
@@ -33,10 +27,20 @@ type PlayerContextValue = {
   setTargetBpm: (bpm: number) => void;
   setLoop: (enabled: boolean) => void;
   swap: () => void;
-  isCurrent: (uuid: string) => boolean;
+};
+
+type PlayerContextValue = PlayerActions & {
+  track: PlayingTrack | null;
+  playing: boolean;
+  volume: number;
+  tempoLock: boolean;
+  targetBpm: number;
+  loop: boolean;
+  alternate: PlayingTrack | null;
 };
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
+const PlayerActionsContext = createContext<PlayerActions | null>(null);
 
 export function usePlayer() {
   const player = useContext(PlayerContext);
@@ -44,15 +48,54 @@ export function usePlayer() {
   return player;
 }
 
+/** Stable callbacks for rows; changing volume or track does not re-render them. */
+export function usePlayerActions() {
+  const actions = useContext(PlayerActionsContext);
+  if (!actions) throw new Error("usePlayerActions must be used inside PlayerProvider");
+  return actions;
+}
+
+/** Whether this row is the currently loaded preview. */
+export function useIsCurrentPlayer(uuid: string) {
+  return useSyncExternalStore(
+    subscribeToPlayerStatus,
+    () => getPlayerStatus().uuid === uuid,
+  );
+}
+
+/** Whether this row is both current and playing. */
+export function useIsCurrentPlaying(uuid: string) {
+  return useSyncExternalStore(
+    subscribeToPlayerStatus,
+    () => {
+      const status = getPlayerStatus();
+      return status.uuid === uuid && status.playing;
+    },
+  );
+}
+
+/** The UUID of the loaded preview, so navigation can stay in sync. */
+export function useCurrentTrackUuid() {
+  return useSyncExternalStore(
+    subscribeToPlayerStatus,
+    () => getPlayerStatus().uuid,
+  );
+}
+
+
 /**
  * Playback progress from the shared clock. Components that pass `active: false`
  * keep a constant snapshot, so the 60 fps tick does not re-render them.
  */
 export function usePlayerProgress(active = true) {
   return useSyncExternalStore(
-    subscribeToProgress,
+    active ? subscribeToProgress : subscribeToNothing,
     () => (active ? getPlayerProgress() : 0),
   );
+}
+
+function subscribeToNothing() {
+  return () => {};
 }
 
 /** Owns the one preview audio element that the sample rows and the bottom bar share. */
@@ -71,6 +114,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const alternateTrack = useRef<{ track: PlayingTrack; blob: Blob; position: number } | null>(null);
   const savedVolume = useRef(volume);
   const savedTempo = useRef({ tempoLock, targetBpm });
+  const actionsRef = useRef<PlayerActions | null>(null);
+
+  useEffect(() => {
+    setPlayerStatus(track?.uuid ?? null, playing);
+  }, [track, playing]);
 
   useEffect(() => {
     audio.volume = volume;
@@ -214,20 +262,39 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     setPlayerProgress(fraction);
   }, [audio, track]);
 
-  const isCurrent = useCallback((uuid: string) => track?.uuid === uuid, [track]);
   const setTargetBpm = useCallback((value: number) => setTargetBpmState(clampBpm(value)), []);
+
+  useEffect(() => {
+    actionsRef.current = {
+      play, toggle, pause, seek, setVolume, setTempoLock, setTargetBpm, setLoop, swap,
+    };
+  }, [play, toggle, pause, seek, setVolume, setTempoLock, setTargetBpm, setLoop, swap]);
+
+  const actions = useMemo<PlayerActions>(() => ({
+    play: (next, audio, startAt) => actionsRef.current!.play(next, audio, startAt),
+    toggle: () => actionsRef.current!.toggle(),
+    pause: () => actionsRef.current!.pause(),
+    seek: fraction => actionsRef.current!.seek(fraction),
+    setVolume: value => actionsRef.current!.setVolume(value),
+    setTempoLock: enabled => actionsRef.current!.setTempoLock(enabled),
+    setTargetBpm: bpm => actionsRef.current!.setTargetBpm(bpm),
+    setLoop: enabled => actionsRef.current!.setLoop(enabled),
+    swap: () => actionsRef.current!.swap(),
+  }), []);
 
   const value = useMemo(() => ({
     track, playing, volume,
     tempoLock, targetBpm, setTempoLock, setTargetBpm,
     loop, setLoop, alternate, swap,
-    play, toggle, pause, seek, setVolume, isCurrent,
-  }), [track, playing, volume, tempoLock, targetBpm, loop, alternate, play, toggle, pause, seek, isCurrent, swap, setTargetBpm]);
+    play, toggle, pause, seek, setVolume,
+  }), [track, playing, volume, tempoLock, targetBpm, loop, alternate, play, toggle, pause, seek, swap, setTargetBpm]);
 
   return (
-    <PlayerContext.Provider value={value}>
-      {children}
-    </PlayerContext.Provider>
+    <PlayerActionsContext.Provider value={actions}>
+      <PlayerContext.Provider value={value}>
+        {children}
+      </PlayerContext.Provider>
+    </PlayerActionsContext.Provider>
   );
 }
 

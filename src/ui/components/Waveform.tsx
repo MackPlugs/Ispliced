@@ -1,6 +1,7 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import { IN_TAURI } from "../../native";
+import { usePlayerProgress } from "../player";
 
 // The Tauri HTTP client bypasses CORS, but only exists inside the Tauri shell.
 const fetch = IN_TAURI ? tauriFetch : window.fetch.bind(window);
@@ -11,6 +12,10 @@ const EMPTY_WAVEFORM: number[] = new Array(64).fill(0);
 const WAVEFORM_WIDTH = 1000;
 const WAVEFORM_HEIGHT = 200;
 const SEEK_STEP = 0.05;
+const WAVEFORM_CACHE_LIMIT = 32;
+
+/** Reuse decoded waveforms when rows re-render or scroll back into view. */
+const waveformCache = new Map<string, number[]>();
 
 function waveformPath(data: number[]) {
   const midHeight = WAVEFORM_HEIGHT / 2;
@@ -38,11 +43,11 @@ function waveformPath(data: number[]) {
  * is fetched lazily, when the component first becomes visible.
  */
 export default function Waveform(
-  { src, progress, onSeek, className }: {
+  { src, active = false, onSeek, className }: {
     src: string,
 
-    /** Playback progress, from 0 to 1. Determines how much of the waveform is highlighted. */
-    progress: number,
+    /** Whether this waveform belongs to the loaded preview and should follow progress. */
+    active?: boolean,
 
     /** Called when the user clicks the waveform to seek. Receives the target progress, from 0 to 1. */
     onSeek: (progress: number) => void,
@@ -50,11 +55,19 @@ export default function Waveform(
     className?: string
   }
 ) {
+  const progress = usePlayerProgress(active);
   const gradientId = useId().replace(/:/g, "");
   const container = useRef<HTMLDivElement | null>(null);
   const [waveform, setWaveform] = useState<number[] | null>(null);
+  const path = useMemo(() => waveformPath(waveform ?? EMPTY_WAVEFORM), [waveform]);
 
   useEffect(() => {
+    const cached = waveformCache.get(src);
+    if (cached != null) {
+      setWaveform(cached);
+      return;
+    }
+
     let cancelled = false;
 
     const observer = new IntersectionObserver(async entries => {
@@ -84,6 +97,7 @@ export default function Waveform(
       }
 
       if (!cancelled) {
+        rememberWaveform(src, data);
         setWaveform(data);
       }
     });
@@ -137,8 +151,16 @@ export default function Waveform(
             <stop offset={`${progress * 100}%`} stopColor="var(--muted)" />
           </linearGradient>
         </defs>
-        <path d={waveformPath(waveform ?? EMPTY_WAVEFORM)} fill={`url(#${gradientId})`} />
+        <path d={path} fill={`url(#${gradientId})`} />
       </svg>
     </div>
   );
+}
+
+function rememberWaveform(src: string, data: number[]) {
+  waveformCache.set(src, data);
+  if (waveformCache.size <= WAVEFORM_CACHE_LIMIT) return;
+
+  const oldest = waveformCache.keys().next().value;
+  if (oldest != null) waveformCache.delete(oldest);
 }

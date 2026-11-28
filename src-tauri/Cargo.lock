@@ -1813,13 +1813,14 @@ dependencies = [
 
 [[package]]
 name = "ispliced"
-version = "2.3.0"
+version = "2.3.1"
 dependencies = [
  "base64 0.22.1",
  "fancy-regex",
  "hound",
  "matrixmultiply",
  "percent-encoding",
+ "rayon",
  "realfft",
  "rubato",
  "serde",

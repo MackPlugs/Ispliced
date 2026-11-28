@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { ToggleButton } from "@heroui/react";
 import { EllipsisVertical } from "lucide-react";
 
@@ -5,7 +6,7 @@ import { SpliceTag } from "../../splice/entities";
 import { TAG_PILL_CLASSES } from "../fieldStyles";
 import { orderedTags } from "../tags";
 
-export default function TagFilters({ tags, excludedTags, knownTags, expanded, onToggleTag, onExpandedChange }: {
+function TagFiltersView({ tags, excludedTags, knownTags, expanded, onToggleTag, onExpandedChange }: {
   tags: SpliceTag[];
   excludedTags: SpliceTag[];
   knownTags: SpliceTag[];
@@ -40,3 +41,5 @@ export default function TagFilters({ tags, excludedTags, knownTags, expanded, on
     </div>
   );
 }
+
+export default memo(TagFiltersView);

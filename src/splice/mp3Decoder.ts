@@ -1,4 +1,4 @@
-import { MPEGDecoder } from "mpg123-decoder";
+import type { MPEGDecoder } from "mpg123-decoder";
 
 export type DecodedMp3 = {
   channelData: Float32Array[];
@@ -10,11 +10,15 @@ export type DecodedMp3 = {
 let decoderPromise: Promise<MPEGDecoder> | null = null;
 let queue: Promise<void> = Promise.resolve();
 
+async function createDecoder(): Promise<MPEGDecoder> {
+  const { MPEGDecoder } = await import("mpg123-decoder");
+  const instance = new MPEGDecoder({ enableGapless: true });
+  await instance.ready;
+  return instance;
+}
+
 function decoder(): Promise<MPEGDecoder> {
-  if (decoderPromise == null) {
-    const instance = new MPEGDecoder({ enableGapless: true });
-    decoderPromise = instance.ready.then(() => instance);
-  }
+  decoderPromise ??= createDecoder();
   return decoderPromise;
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 
 import {
   Button, Modal, ModalBackdrop, ModalCloseTrigger, ModalContainer, ModalDialog, useOverlayState,
@@ -11,23 +11,24 @@ import { errorMessage } from "../errors";
 import { IN_TAURI, checkDirExists } from "../native";
 import { UpdateInfo, checkForUpdates } from "../updater";
 import { LoopMatch } from "./loopMatch";
-import { usePlayer } from "./player";
+import { usePlayerActions } from "./player";
 import { useBrowse } from "./useBrowse";
 import BrowseView from "./components/BrowseView";
 import LabelDialog from "./components/LabelDialog";
-import LibraryView from "./components/LibraryView";
-import LoopMatchView from "./components/LoopMatchView";
 import PlayerBar from "./components/PlayerBar";
 import SettingsModalContent from "./components/SettingsModalContent";
 import UpdateModal from "./components/UpdateModal";
 import { FIELD_BUTTON_CLASSES } from "./fieldStyles";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 
+const LibraryView = lazy(() => import("./components/LibraryView"));
+const LoopMatchView = lazy(() => import("./components/LoopMatchView"));
+
 type Mode = "browse" | "library" | "match";
 
 function App() {
   const settings = useOverlayState({ defaultOpen: !cfg().configured });
-  const player = usePlayer();
+  const player = usePlayerActions();
   const browse = useBrowse({ onOpenSettings: settings.open });
 
   const [mode, setMode] = useState<Mode>("browse");
@@ -171,9 +172,11 @@ function App() {
       {browsing &&
         <BrowseView browse={browse} sampleDirMissing={sampleDirMissing} onOpenSettings={settings.open} />}
 
-      {mode === "library" && <LibraryView />}
+      {mode === "library" &&
+        <Suspense fallback={<LoadingPane label="Loading library…" />}><LibraryView /></Suspense>}
 
-      {mode === "match" && <LoopMatchView onMatch={matchLocalLoop} />}
+      {mode === "match" &&
+        <Suspense fallback={<LoadingPane label="Loading loop match…" />}><LoopMatchView onMatch={matchLocalLoop} /></Suspense>}
 
       <PlayerBar
         canPrevious={browse.canPrevious}
@@ -186,3 +189,7 @@ function App() {
 }
 
 export default App;
+
+function LoadingPane({ label }: { label: string }) {
+  return <div className="flex flex-1 items-center justify-center text-sm text-muted">{label}</div>;
+}

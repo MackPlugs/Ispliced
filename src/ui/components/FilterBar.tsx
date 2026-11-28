@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   Button, ListBox, ListBoxItem, ListBoxItemIndicator,
   Popover, PopoverContent, PopoverDialog,
@@ -14,7 +15,7 @@ import KeyScaleSelection from "./KeyScaleSelection";
 
 export type KnownTag = { name: string; uuid: string };
 
-export default function FilterBar({
+function FilterBarView({
   knownInstruments, knownGenres,
   instruments, genres, excludedInstruments, excludedGenres,
   excludeMode, onExcludeModeChange,
@@ -182,6 +183,8 @@ export default function FilterBar({
     </div>
   );
 }
+
+export default memo(FilterBarView);
 
 function namesOf(uuids: string[], known: KnownTag[]) {
   return uuids.map(uuid => known.find(tag => tag.uuid === uuid)?.name ?? uuid);

@@ -18,6 +18,7 @@ export default function PackFilterBanner({ pack, downloading, downloadDisabled, 
       <img
         src={pack.files.find(file => file.asset_file_type_slug == "cover_image")?.url ?? "img/missing-cover.png"}
         alt="" width={36} height={36}
+        loading="lazy" decoding="async"
         className="rounded-sm object-cover shrink-0"
         draggable={false}
       />

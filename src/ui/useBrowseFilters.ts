@@ -112,19 +112,19 @@ export function useBrowseFilters() {
     setSampleType("any");
   }, []);
 
-  function toggleTag(tag: SpliceTag) {
+  const toggleTag = useCallback((tag: SpliceTag) => {
     setExcludedTags(current => current.filter(entry => entry.uuid != tag.uuid));
     setTags(current => current.some(entry => entry.uuid == tag.uuid)
       ? current.filter(entry => entry.uuid != tag.uuid)
       : [...current, tag]);
-  }
+  }, []);
 
-  function toggleExcludedTag(tag: SpliceTag) {
+  const toggleExcludedTag = useCallback((tag: SpliceTag) => {
     setTags(current => current.filter(entry => entry.uuid != tag.uuid));
     setExcludedTags(current => current.some(entry => entry.uuid == tag.uuid)
       ? current.filter(entry => entry.uuid != tag.uuid)
       : [...current, tag]);
-  }
+  }, []);
 
   return {
     query, setQuery,

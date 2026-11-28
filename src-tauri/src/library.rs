@@ -2,12 +2,13 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use fancy_regex::Regex;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
@@ -388,16 +389,20 @@ pub async fn scan_library(app: AppHandle, folder: String) -> Result<LibraryIndex
         carry_analysis(&mut index, previous.as_ref());
 
         let total = index.entries.len();
-        for (processed, entry) in index.entries.iter_mut().enumerate() {
-            if SCAN_CANCELLED.load(Ordering::SeqCst) {
+        let processed = AtomicUsize::new(0);
+
+        index.entries.par_iter_mut().try_for_each(|entry| -> Result<(), String> {
+            if SCAN_CANCELLED.load(Ordering::Relaxed) {
                 return Err("Library scan cancelled".to_string());
             }
 
             enrich(entry);
-            if processed % PROGRESS_EVERY == 0 || processed + 1 == total {
-                let _ = app.emit("library-scan-progress", ScanProgress { processed: processed + 1, total });
+            let done = processed.fetch_add(1, Ordering::Relaxed) + 1;
+            if done % PROGRESS_EVERY == 0 || done == total {
+                let _ = app.emit("library-scan-progress", ScanProgress { processed: done, total });
             }
-        }
+            Ok(())
+        })?;
 
         save(&app, &index)?;
         Ok(for_ui(index))
@@ -550,7 +555,7 @@ fn similar(index: &LibraryIndex, path: &str, limit: usize, mode: &str) -> Result
 
     let mut matches: Vec<SimilarMatch> = index
         .entries
-        .iter()
+        .par_iter()
         .filter(|entry| entry.path != path)
         .filter_map(|entry| {
             let candidate = decode_embedding(entry.embedding.as_deref()?)?;

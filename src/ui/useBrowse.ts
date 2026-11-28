@@ -8,7 +8,8 @@ import { SpliceTag } from "../splice/entities";
 import { loadSampleAudio } from "../splice/sampleAudio";
 import { NavigationHistory } from "./history";
 import { LoopMatch, splitKey, toleranceRange } from "./loopMatch";
-import { usePlayer } from "./player";
+import { useCurrentTrackUuid, usePlayerActions } from "./player";
+import { useStableCallback } from "./useStableCallback";
 import { neighbourIndex } from "./playlist";
 import { packOf, trackOf } from "./sampleTrack";
 import { SavedSearch } from "./savedSearch";
@@ -40,7 +41,8 @@ export type BrowseController = ReturnType<typeof useBrowse>;
  * navigation, history and result playback. `BrowseView` only renders it.
  */
 export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
-  const player = usePlayer();
+  const player = usePlayerActions();
+  const currentTrackUuid = useCurrentTrackUuid();
   const filters = useBrowseFilters();
 
   const [view, setView] = useState<"samples" | "packs">("samples");
@@ -168,9 +170,9 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
     }
   }
 
-  function handleTagClick(tag: SpliceTag) {
+  const handleTagClick = useStableCallback((tag: SpliceTag) => {
     if (!filters.tags.some(entry => entry.uuid === tag.uuid)) filters.toggleTag(tag);
-  }
+  });
 
   function clearPackFilter() {
     setPackFilter(null);
@@ -239,7 +241,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
     syncNavigation();
   }
 
-  function handlePackClick(pack: SpliceSamplePack) {
+  const handlePackClick = useStableCallback((pack: SpliceSamplePack) => {
     saveBrowseBeforeNavigation();
     search.invalidate();
     player.pause();
@@ -265,7 +267,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
     setCurrentPage(1);
     setView("samples");
     search.clearResults();
-  }
+  });
 
   function showSamples() {
     saveBrowseBeforeNavigation();
@@ -315,7 +317,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
     refreshSearch();
   }
 
-  const currentResultIndex = search.results.findIndex(sample => sample.uuid === player.track?.uuid);
+  const currentResultIndex = search.results.findIndex(sample => sample.uuid === currentTrackUuid);
 
   async function playSample(sample: SpliceSample) {
     if (!IN_TAURI) return;

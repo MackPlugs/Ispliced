@@ -1,8 +1,12 @@
+import { useMemo } from "react";
 import { Alert, AlertContent, AlertDescription, AlertIndicator, AlertTitle, Button } from "@heroui/react";
 import { X } from "lucide-react";
 
 import { cfg } from "../../config";
+import type { BpmFilter, BpmFilterType } from "../bpm";
+import type { SpliceSamplePack } from "../../splice/api";
 import type { BrowseController } from "../useBrowse";
+import { useStableCallback } from "../useStableCallback";
 import BrowseToolbar from "./BrowseToolbar";
 import FilterBar from "./FilterBar";
 import PackFilterBanner from "./PackFilterBanner";
@@ -17,6 +21,42 @@ export default function BrowseView({ browse, sampleDirMissing, onOpenSettings }:
 }) {
   const { filters, search, downloads, selection, savedSearches } = browse;
   const filteredPack = browse.packFilter;
+  const downloadPack = useStableCallback((pack: SpliceSamplePack) => {
+    void downloads.downloadPack(pack);
+  });
+
+  const instrumentValues = useMemo(
+    () => [...(filters.excludeMode ? filters.excludedInstruments : filters.instruments)],
+    [filters.excludeMode, filters.excludedInstruments, filters.instruments],
+  );
+  const genreValues = useMemo(
+    () => [...(filters.excludeMode ? filters.excludedGenres : filters.genres)],
+    [filters.excludeMode, filters.excludedGenres, filters.genres],
+  );
+  const excludedInstrumentValues = useMemo(
+    () => [...filters.excludedInstruments],
+    [filters.excludedInstruments],
+  );
+  const excludedGenreValues = useMemo(
+    () => [...filters.excludedGenres],
+    [filters.excludedGenres],
+  );
+
+  const changeInstruments = useStableCallback((values: string[]) => {
+    (filters.excludeMode ? filters.setExcludedInstruments : filters.setInstruments)(new Set(values));
+  });
+  const changeGenres = useStableCallback((values: string[]) => {
+    (filters.excludeMode ? filters.setExcludedGenres : filters.setGenres)(new Set(values));
+  });
+  const changeBpm = useStableCallback((type: BpmFilterType, value: BpmFilter) => {
+    filters.setBpmType(type);
+    filters.setBpm(value);
+    browse.setBpmOpen(false);
+  });
+  const clearBpm = useStableCallback(() => {
+    filters.setBpm(undefined);
+    browse.setBpmOpen(false);
+  });
 
   return (
     <>
@@ -61,14 +101,14 @@ export default function BrowseView({ browse, sampleDirMissing, onOpenSettings }:
       <FilterBar
         knownInstruments={search.knownInstruments}
         knownGenres={search.knownGenres}
-        instruments={[...(filters.excludeMode ? filters.excludedInstruments : filters.instruments)]}
-        genres={[...(filters.excludeMode ? filters.excludedGenres : filters.genres)]}
-        excludedInstruments={[...filters.excludedInstruments]}
-        excludedGenres={[...filters.excludedGenres]}
+        instruments={instrumentValues}
+        genres={genreValues}
+        excludedInstruments={excludedInstrumentValues}
+        excludedGenres={excludedGenreValues}
         excludeMode={filters.excludeMode}
         onExcludeModeChange={filters.setExcludeMode}
-        onInstrumentsChange={values => (filters.excludeMode ? filters.setExcludedInstruments : filters.setInstruments)(new Set(values))}
-        onGenresChange={values => (filters.excludeMode ? filters.setExcludedGenres : filters.setGenres)(new Set(values))}
+        onInstrumentsChange={changeInstruments}
+        onGenresChange={changeGenres}
         musicKey={filters.musicKey}
         chordType={filters.chordType}
         onMusicKeyChange={filters.setMusicKey}
@@ -77,15 +117,8 @@ export default function BrowseView({ browse, sampleDirMissing, onOpenSettings }:
         bpmType={filters.bpmType}
         bpmOpen={browse.bpmOpen}
         onBpmOpenChange={browse.setBpmOpen}
-        onBpmChange={(type, value) => {
-          filters.setBpmType(type);
-          filters.setBpm(value);
-          browse.setBpmOpen(false);
-        }}
-        onBpmClear={() => {
-          filters.setBpm(undefined);
-          browse.setBpmOpen(false);
-        }}
+        onBpmChange={changeBpm}
+        onBpmClear={clearBpm}
         sampleType={filters.sampleType}
         onSampleTypeChange={filters.setSampleType}
       />
@@ -106,7 +139,7 @@ export default function BrowseView({ browse, sampleDirMissing, onOpenSettings }:
           downloading={downloads.downloadingPackId === filteredPack.uuid}
           downloadDisabled={downloads.downloadingPackId !== null}
           canReturnToPacks={browse.packSearchReturnable}
-          onDownload={() => void downloads.downloadPack(filteredPack)}
+          onDownload={() => downloadPack(filteredPack)}
           onReturnToPacks={browse.showPacks}
           onClear={browse.clearPackFilter}
         />}
@@ -139,7 +172,7 @@ export default function BrowseView({ browse, sampleDirMissing, onOpenSettings }:
         resultContainer={browse.resultContainer}
         onScroll={browse.rememberScroll}
         onPackClick={browse.handlePackClick}
-        onDownloadPack={pack => void downloads.downloadPack(pack)}
+        onDownloadPack={downloadPack}
         onToggleSample={selection.toggle}
         onTagClick={browse.handleTagClick}
         onChangePage={browse.changePage}

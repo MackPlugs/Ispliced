@@ -56,6 +56,7 @@ export default function SettingsModalContent({ onClose }: { onClose: () => void 
   const sampleDir = useCfgSyncedState("sampleDir");
   const placeholders = useCfgSyncedState("placeholders");
   const trimDelay = useCfgSyncedState("trimDelay");
+  const exportBitDepth = useCfgSyncedState("exportBitDepth");
   const labelDownloads = useCfgSyncedState("labelDownloads");
   const darkMode = useCfgSyncedState("darkMode");
   const checkUpdates = useCfgSyncedState("checkUpdates");
@@ -125,10 +126,18 @@ export default function SettingsModalContent({ onClose }: { onClose: () => void 
 
           <SwitchSetting
             title="Trim MP3 delay"
-            description="Remove the silence and pre-ringing that MP3 encoding adds to the start of samples."
+            description="Remove the silence and pre-ringing that MP3 encoding adds to the start of samples. The trim is skipped automatically when a preview already carries gapless metadata."
             checked={cfg().trimDelay}
             onChange={x => mutateCfgSync(x, trimDelay)}
             label="Trim MP3 delay"
+          />
+
+          <SwitchSetting
+            title="16-bit WAV exports"
+            description="Save smaller 16-bit files instead of the default 24-bit PCM."
+            checked={cfg().exportBitDepth === 16}
+            onChange={x => mutateCfgSync(x ? 16 : 24, exportBitDepth)}
+            label="Export 16-bit WAV files"
           />
 
           <SwitchSetting

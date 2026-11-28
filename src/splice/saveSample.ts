@@ -1,9 +1,11 @@
-import { fetch } from "@tauri-apps/plugin-http";
 import { join } from "@tauri-apps/api/path";
-import { SpliceSample } from "./api";
-import { decodeSpliceAudio } from "./decoder";
-import { decodeToWav } from "./export";
+
 import { IS_WINDOWS, WINDOWS_MAX_PATH, writeSampleFile } from "../native";
+import { SpliceSample } from "./api";
+import { cfg } from "../config";
+import { decodeToWav } from "./export";
+import { loadSampleAudio } from "./sampleAudio";
+import { sampleWavMetadata } from "./wavMetadata";
 
 /** Save the same decoded, 24-bit WAV audio used by individual sample exports. */
 export async function savePackSample(sample: SpliceSample, relativePath: string, folder: string, trimDelay: boolean) {
@@ -11,12 +13,14 @@ export async function savePackSample(sample: SpliceSample, relativePath: string,
     throw new Error("The file path is too long. Choose a shorter sample folder in Settings.");
   }
 
-  const preview = sample.files.find(file => file.asset_file_type_slug === "preview_mp3");
-  if (!preview) throw new Error("No downloadable preview is available.");
+  const pack = sample.parents.items[0];
+  const decoded = await loadSampleAudio(sample);
+  const { wav } = await decodeToWav(decoded, sample.duration, {
+    trimMode: trimDelay ? "safe" : "off",
+    loop: sample.asset_category_slug === "loop",
+    metadata: sampleWavMetadata(sample, pack),
+    bitDepth: cfg().exportBitDepth,
+  });
 
-  const response = await fetch(preview.url);
-  if (!response.ok) throw new Error(`Audio download failed (HTTP ${response.status}).`);
-
-  const decoded = decodeSpliceAudio(new Uint8Array(await response.arrayBuffer()));
-  await writeSampleFile(folder, relativePath, await decodeToWav(decoded, sample.duration, trimDelay));
+  await writeSampleFile(folder, relativePath, wav, { atomic: true });
 }

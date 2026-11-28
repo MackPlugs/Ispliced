@@ -54,11 +54,12 @@ These additions were made after cloning the original repository:
   helper requests are consolidated.
 - **Back/forward arrows:** restore the previous view, search, filters, pagination
   and scroll position. History lasts for the current application session.
-- **24-bit WAV exports:** individual sample drag-and-drop and whole-pack downloads
-  now export 24-bit PCM WAV files instead of 16-bit, retaining the decoded sample
-  rate and the configured MP3 delay trimming.
+- **24-bit WAV exports with 16-bit option:** individual sample drag-and-drop and
+  whole-pack downloads export 24-bit PCM WAV by default, with an optional 16-bit
+  mode. Exports retain the decoded sample rate, use safe MP3 delay trimming,
+  mark loops with a WAV loop chunk, and carry name, pack, key and BPM metadata.
 - **Whole-pack downloads:** save every sample across every page of a pack as
-  24-bit WAV files under the configured sample folder, regardless of browse filters.
+  WAV files under the configured sample folder, regardless of browse filters.
 - **Key labels for downloaded loops:** a built-in K10 key detector estimates each
   loop's key after a pack download and offers to append it to the file name. Only
   high-confidence results are pre-selected, and nothing is renamed without confirmation.
@@ -139,8 +140,8 @@ Files are saved under the pack name, then the sample's instrument, then `Loops` 
 `One-Shots` — for example `Aventador/Drums/Loops/kick_01.wav`. The instrument comes
 from the sample's Splice metadata, falling back to its own folder name and then to
 `Other` when neither is available. Exports use the same decoded preview audio as
-individual drag-and-drop exports, converted to 24-bit WAV with the configured MP3
-delay trimming. They are not a download of the original source WAV masters.
+individual drag-and-drop exports, converted to 24-bit WAV (or 16-bit when enabled)
+with safe MP3 delay trimming. They are not a download of the original source WAV masters.
 
 Only one whole-pack job runs at a time, with at most two audio downloads/conversions
 in flight. If a sample or request fails, the notification reports the failure.

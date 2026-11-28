@@ -1,7 +1,7 @@
 {
   "name": "ispliced",
   "private": true,
-  "version": "2.2.1",
+  "version": "2.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -23,11 +23,9 @@
     "@tauri-apps/plugin-fs": "^2.4.5",
     "@tauri-apps/plugin-http": "^2.5.9",
     "@tauri-apps/plugin-shell": "^2.3.5",
-    "@types/node-wav": "^0.0.3",
-    "buffer": "^6.0.3",
     "framer-motion": "^12.0.0",
     "lucide-react": "^1.24.0",
-    "node-wav": "^0.0.2",
+    "mpg123-decoder": "^1.0.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -40,6 +38,7 @@
     "@testing-library/jest-dom": "^7.0.1",
     "@testing-library/react": "^16.3.3",
     "@testing-library/user-event": "^14.6.9",
+    "@types/node-wav": "^0.0.4",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.0.0",
@@ -47,6 +46,7 @@
     "eslint-plugin-react-hooks": "^5",
     "globals": "^15",
     "jsdom": "^31.0.0",
+    "node-wav": "^0.0.2",
     "prettier": "^3",
     "tailwindcss": "^4.3.0",
     "typescript": "^5.8.0",

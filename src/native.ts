@@ -19,13 +19,23 @@ export const WINDOWS_MAX_PATH = 259;
 /**
  * Writes a file to the path retrieved by combining `baseDir` and `relativePath`.
  * The path is required to end with ".wav".
+ *
+ * The audio travels as a raw IPC body instead of a JSON number array, which
+ * avoids huge serialization and memory spikes for multi-megabyte exports.
  */
 // /src-tauri/src/files.rs
-export async function writeSampleFile(baseDir: string, relativePath: string, buffer: Buffer) {
-  await invoke("write_sample_file", {
-    baseDir,
-    relativePath,
-    buffer: Array.from(buffer)
+export async function writeSampleFile(
+  baseDir: string,
+  relativePath: string,
+  buffer: Uint8Array,
+  options: { atomic?: boolean } = {},
+) {
+  await invoke("write_sample_file", buffer, {
+    headers: {
+      "x-ispliced-base-dir": encodeURIComponent(baseDir),
+      "x-ispliced-relative-path": encodeURIComponent(relativePath),
+      ...(options.atomic ? { "x-ispliced-atomic": "1" } : {}),
+    },
   });
 }
 

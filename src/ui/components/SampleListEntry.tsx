@@ -18,6 +18,7 @@ import { decodeToWav } from "../../splice/export";
 import { loadSampleAudio } from "../../splice/sampleAudio";
 import { savePackSample } from "../../splice/saveSample";
 import { sampleFileName, samplePath } from "../../splice/samplePath";
+import { sampleWavMetadata } from "../../splice/wavMetadata";
 import Waveform from "./Waveform";
 
 const getChordTypeDisplay = (type: string | null) =>
@@ -176,7 +177,12 @@ export default function SampleListEntry(
         startDrag(dragParams);
       }
 
-      const wavBuffer = await decodeToWav(bytes, sample.duration, trimDelay);
+      const { wav: wavBuffer } = await decodeToWav(bytes, sample.duration, {
+        trimMode: trimDelay ? "safe" : "off",
+        loop: sample.asset_category_slug === "loop",
+        metadata: sampleWavMetadata(sample, pack),
+        bitDepth: cfg().exportBitDepth,
+      });
       await writeSampleFile(sampleDir, target.relativePath, wavBuffer);
 
       if (!placeholders) startDrag(dragParams);

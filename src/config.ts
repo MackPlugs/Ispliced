@@ -16,6 +16,9 @@ export interface IsplicedConfig {
   /** Whether to detect the key of downloaded loops and offer to add it to their names. */
   labelDownloads: boolean;
 
+  /** PCM bit depth written to saved WAV files. */
+  exportBitDepth: 16 | 24;
+
   /** Preview playback volume, 0…1. */
   volume: number;
 
@@ -47,6 +50,7 @@ function defaultCfg(): IsplicedConfig {
     placeholders: false,
     trimDelay: true,
     labelDownloads: false,
+    exportBitDepth: 24,
     volume: 0.8,
     tempoLock: false,
     targetBpm: 120,

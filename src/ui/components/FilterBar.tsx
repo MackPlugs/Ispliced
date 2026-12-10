@@ -18,7 +18,7 @@ export type KnownTag = { name: string; uuid: string };
 function FilterBarView({
   knownInstruments, knownGenres,
   instruments, genres, excludedInstruments, excludedGenres,
-  excludeMode, onExcludeModeChange,
+  excludeMode, onExcludeModeChange, canExclude = true,
   onInstrumentsChange, onGenresChange,
   musicKey, chordType, onMusicKeyChange, onChordTypeChange,
   bpm, bpmType, bpmOpen, onBpmOpenChange, onBpmChange, onBpmClear,
@@ -32,6 +32,9 @@ function FilterBarView({
   excludedGenres: string[];
   excludeMode: boolean;
   onExcludeModeChange: (enabled: boolean) => void;
+
+  /** False for catalogues whose search has no exclusion filters. */
+  canExclude?: boolean;
   onInstrumentsChange: (values: string[]) => void;
   onGenresChange: (values: string[]) => void;
   musicKey: MusicKey | null;
@@ -53,11 +56,12 @@ function FilterBarView({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex gap-2">
-        <ToggleButton size="sm" className={TAG_PILL_CLASSES}
-          isSelected={excludeMode}
-          onChange={onExcludeModeChange}
-          aria-label="Exclude the selected instruments, genres and tags"
-        >Exclude</ToggleButton>
+        {canExclude &&
+          <ToggleButton size="sm" className={TAG_PILL_CLASSES}
+            isSelected={excludeMode}
+            onChange={onExcludeModeChange}
+            aria-label="Exclude the selected instruments, genres and tags"
+          >Exclude</ToggleButton>}
 
         <Select aria-label={excludeMode ? "Excluded instruments" : "Instruments"}
           selectionMode="multiple"

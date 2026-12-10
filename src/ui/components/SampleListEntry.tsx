@@ -51,7 +51,9 @@ function SampleListEntryView(
     selected: boolean,
     onToggleSelected: (uuid: string) => void,
     onTagClick: TagClickHandler,
-    onPackClick: PackClickHandler
+
+    /** Absent when the catalogue cannot open a pack's samples. */
+    onPackClick?: PackClickHandler
   }
 ) {
   const player = usePlayerActions();
@@ -192,6 +194,11 @@ function SampleListEntryView(
     }
   }
 
+  const packCoverImage = (
+    <img src={packCover} alt={pack.name} width={36} height={36} loading="lazy" decoding="async"
+      className="rounded-sm object-cover" draggable={false} />
+  );
+
   return (
     <div onMouseOver={prefetch}
       className={`group flex w-full px-3 py-2 gap-6 rounded-2xl transition-colors
@@ -211,33 +218,27 @@ function SampleListEntryView(
 
       { /* pack cover + play/stop control */}
       <div className="flex items-center gap-3 shrink-0">
-        <Tooltip>
-          <TooltipTrigger>
-            <button
-              type="button"
-              onClick={() => onPackClick(pack)}
-              aria-label={`Show samples from ${pack.name}`}
-              data-draggable="false"
-              className="cursor-pointer"
-            >
-              <img
-                src={packCover} alt={pack.name}
-                width={36} height={36}
-                loading="lazy" decoding="async"
-                className="rounded-sm object-cover"
-                draggable={false}
-              />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent>
-            <div className="flex flex-col gap-2 p-3 max-w-40">
-              <img src={packCover} alt={pack.name} width={128} height={128}
-                loading="lazy" decoding="async" className="rounded-lg" />
-              <span className="text-sm font-medium">{pack.name}</span>
-              <span className="text-xs text-muted text-balance">Click to show samples from this pack</span>
-            </div>
-          </TooltipContent>
-        </Tooltip>
+        {onPackClick == null
+          ? packCoverImage
+          : <Tooltip>
+              <TooltipTrigger>
+                <button
+                  type="button"
+                  onClick={() => onPackClick(pack)}
+                  aria-label={`Show samples from ${pack.name}`}
+                  data-draggable="false"
+                  className="cursor-pointer"
+                >{packCoverImage}</button>
+              </TooltipTrigger>
+              <TooltipContent>
+                <div className="flex flex-col gap-2 p-3 max-w-40">
+                  <img src={packCover} alt={pack.name} width={128} height={128}
+                    loading="lazy" decoding="async" className="rounded-lg" />
+                  <span className="text-sm font-medium">{pack.name}</span>
+                  <span className="text-xs text-muted text-balance">Click to show samples from this pack</span>
+                </div>
+              </TooltipContent>
+            </Tooltip>}
 
         <button
           type="button"

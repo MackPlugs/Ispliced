@@ -1,38 +1,23 @@
 import { fetch } from "@tauri-apps/plugin-http";
 
-import { SpliceSample } from "./api";
+import { landrPreview } from "../catalogue/landr/preview";
+import { cachedPreview } from "../catalogue/previewCache";
+import { CatalogueSample } from "../catalogue/types";
 import { decodeSpliceAudio } from "./decoder";
 
-/** Enough rows to move back and forth a few times without re-downloading. */
-const CACHE_LIMIT = 8;
-
-const decoded = new Map<string, Uint8Array<ArrayBuffer>>();
-const pending = new Map<string, Promise<Uint8Array<ArrayBuffer>>>();
-
 /**
- * Downloads and unscrambles one preview. Decoded previews are cached by sample id,
- * so the row, the player bar's next/previous buttons and a repeat play all share
- * one download.
+ * Downloads one preview, cached by source and sample, so the row, the player
+ * bar's next/previous buttons and a repeat play all share one download.
  */
-export function loadSampleAudio(sample: SpliceSample): Promise<Uint8Array<ArrayBuffer>> {
-  const ready = decoded.get(sample.uuid);
-  if (ready != null) return Promise.resolve(ready);
+export function loadSampleAudio(sample: CatalogueSample): Promise<Uint8Array<ArrayBuffer>> {
+  const source = sample.source ?? "splice";
 
-  const inFlight = pending.get(sample.uuid);
-  if (inFlight != null) return inFlight;
-
-  const job = download(sample)
-    .then(bytes => {
-      remember(sample.uuid, bytes);
-      return bytes;
-    })
-    .finally(() => pending.delete(sample.uuid));
-
-  pending.set(sample.uuid, job);
-  return job;
+  return cachedPreview(`${source}:${sample.uuid}`, () =>
+    source === "landr" ? landrPreview(sample) : splicePreview(sample));
 }
 
-function download(sample: SpliceSample) {
+/** Splice previews are scrambled; the decoder turns them back into plain MP3. */
+function splicePreview(sample: CatalogueSample) {
   const file = sample.files.find(entry => entry.asset_file_type_slug == "preview_mp3");
   if (file == null) return Promise.reject(new Error("this sample has no preview audio"));
 
@@ -42,13 +27,4 @@ function download(sample: SpliceSample) {
       return response.arrayBuffer();
     })
     .then(data => decodeSpliceAudio(new Uint8Array(data)));
-}
-
-function remember(uuid: string, bytes: Uint8Array<ArrayBuffer>) {
-  decoded.delete(uuid);
-  decoded.set(uuid, bytes);
-
-  if (decoded.size <= CACHE_LIMIT) return;
-  const oldest = decoded.keys().next().value;
-  if (oldest != null) decoded.delete(oldest);
 }

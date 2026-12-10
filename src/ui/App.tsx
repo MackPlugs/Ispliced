@@ -150,9 +150,10 @@ function App() {
             <Button variant={browsing && browse.view === "samples" ? "primary" : "outline"}
               aria-current={browsing && browse.view === "samples" ? "page" : undefined}
               onClick={() => openBrowse("samples")}>Samples</Button>
-            <Button variant={browsing && browse.view === "packs" ? "primary" : "outline"}
-              aria-current={browsing && browse.view === "packs" ? "page" : undefined}
-              onClick={() => openBrowse("packs")}>Sample packs</Button>
+            {browse.capabilities.packs &&
+              <Button variant={browsing && browse.view === "packs" ? "primary" : "outline"}
+                aria-current={browsing && browse.view === "packs" ? "page" : undefined}
+                onClick={() => openBrowse("packs")}>Sample packs</Button>}
             <Button variant={mode === "library" ? "primary" : "outline"}
               aria-current={mode === "library" ? "page" : undefined}
               onClick={openLibrary}>Library</Button>

@@ -37,6 +37,7 @@ describe("saved search normalisation", () => {
     const search = normalizeSearch({ id: "2", name: "Old", query: "piano" });
 
     expect(search).toMatchObject({
+      source: "splice",
       view: "samples",
       sortBy: "relevance",
       bpmType: "exact",
@@ -58,5 +59,10 @@ describe("saved search normalisation", () => {
     expect(normalizeSearch({ id: "3" })).toBeNull();
     expect(normalizeSearch("nope")).toBeNull();
     expect(normalizeSearch(null)).toBeNull();
+  });
+
+  it("keeps a known catalogue source and ignores an unknown one", () => {
+    expect(normalizeSearch({ id: "4", name: "LANDR", source: "landr" })?.source).toBe("landr");
+    expect(normalizeSearch({ id: "5", name: "Gone", source: "noiiz" })?.source).toBe("splice");
   });
 });

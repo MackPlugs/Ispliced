@@ -25,7 +25,9 @@
       "allow": [
         { "url": "https://spliceproduction.s3.*.amazonaws.com/**" },
         { "url": "https://*.amazonaws.com/spliceblob.splice.com/**" },
-        { "url": "https://*.splice.com/**" }
+        { "url": "https://*.splice.com/**" },
+        { "url": "https://api3.landr.com/**" },
+        { "url": "https://assets.landr.com/**" }
       ]
     }
   ]

@@ -64,4 +64,10 @@ describe("FilterBar", () => {
     expect(screen.getAllByText("Drums").some(chip => chip.classList.contains("line-through"))).toBe(true);
     expect(screen.getAllByText("Trap").some(chip => chip.classList.contains("line-through"))).toBe(true);
   });
+
+  it("hides the exclusion toggle for catalogues without exclusion filters", () => {
+    renderBar({ canExclude: false });
+
+    expect(screen.queryByRole("button", { name: /Exclude the selected/ })).not.toBeInTheDocument();
+  });
 });

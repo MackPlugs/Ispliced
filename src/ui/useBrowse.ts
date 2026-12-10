@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { toast } from "@heroui/react";
 
+import { sourceInfo } from "../catalogue/sources";
+import { CatalogueSourceId, DEFAULT_SOURCE } from "../catalogue/types";
 import { errorMessage } from "../errors";
 import { IN_TAURI } from "../native";
 import { SpliceSample, SpliceSamplePack } from "../splice/api";
@@ -29,6 +31,7 @@ type PackSearchState = BrowseFilterState & {
 
 interface BrowseSnapshot extends PackSearchState {
   view: "samples" | "packs";
+  source: CatalogueSourceId;
   packFilter: SpliceSamplePack | null;
   scrollTop: number;
   returnToPacks: PackSearchState | null;
@@ -46,11 +49,14 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
   const filters = useBrowseFilters();
 
   const [view, setView] = useState<"samples" | "packs">("samples");
+  const [source, setSource] = useState<CatalogueSourceId>(DEFAULT_SOURCE);
   const [bpmOpen, setBpmOpen] = useState(false);
   const [tagsExpanded, setTagsExpanded] = useState(false);
   const [packFilter, setPackFilter] = useState<SpliceSamplePack | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [searchRevision, setSearchRevision] = useState(0);
+
+  const capabilities = sourceInfo(source).capabilities;
 
   const restoredPage = useRef<number | null>(null);
   const randomSeed = useRef("");
@@ -84,7 +90,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
     chordType: filters.chordType,
     packFilter,
     filtersActive: filterStateActive,
-  });
+  }, source);
 
   const selection = useSampleSelection();
   const saved = useSavedSearches();
@@ -101,6 +107,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
   async function saveCurrentSearch(name: string) {
     await saved.save({
       name,
+      source,
       view,
       query: filters.query,
       sortBy: filters.sortBy,
@@ -120,6 +127,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
   }
 
   function applySavedSearch(savedSearch: SavedSearch) {
+    const savedSource = sourceInfo(savedSearch.source);
     player.pause();
     filters.restore({
       query: savedSearch.query,
@@ -138,8 +146,9 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
       musicKey: savedSearch.musicKey,
       chordType: savedSearch.chordType,
     });
-    setView(savedSearch.view);
-    setPackFilter(savedSearch.packFilter);
+    setView(savedSearch.view === "packs" && savedSource.capabilities.packs ? "packs" : "samples");
+    setPackFilter(savedSource.capabilities.packs ? savedSearch.packFilter : null);
+    setSource(savedSearch.source);
     setCurrentPage(1);
     refreshSearch();
   }
@@ -191,6 +200,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
       page,
       randomSeed: randomSeed.current,
       view,
+      source,
       packFilter,
       scrollTop: 0,
       returnToPacks: packSearch.current,
@@ -199,7 +209,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
 
   function saveBrowseBeforeNavigation() {
     // Capture typed input too: a user can open a result before its debounce fires.
-    const criteria = JSON.stringify([filters.criteriaKey(view), packFilter?.uuid]);
+    const criteria = JSON.stringify([source, filters.criteriaKey(view), packFilter?.uuid]);
     const state = { ...captureBrowseState(), query: filters.query, scrollTop: resultContainer.current?.scrollTop ?? 0 };
     if (!navigation.current.push(JSON.stringify([criteria, currentPage]), state)) {
       navigation.current.update(state);
@@ -235,13 +245,37 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
     packSearch.current = savedState.returnToPacks;
     filters.restore(savedState);
     setView(savedState.view);
+    setSource(savedState.source);
     setPackFilter(savedState.packFilter);
     setCurrentPage(savedState.page);
     refreshSearch();
     syncNavigation();
   }
 
+  function changeSource(next: CatalogueSourceId) {
+    if (next === source) return;
+
+    saveBrowseBeforeNavigation();
+    search.invalidate();
+    player.pause();
+
+    // Splice tag ids mean nothing to another catalogue, so only the query text survives.
+    const { query, searchQuery } = filters.snapshot();
+    filters.clear();
+    filters.setQuery(query);
+    filters.setSearchQuery(searchQuery);
+
+    setPackFilter(null);
+    setView("samples");
+    setCurrentPage(1);
+    setSource(next);
+    search.clearResults();
+    refreshSearch();
+  }
+
   const handlePackClick = useStableCallback((pack: SpliceSamplePack) => {
+    if (!capabilities.packs) return;
+
     saveBrowseBeforeNavigation();
     search.invalidate();
     player.pause();
@@ -277,7 +311,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
   }
 
   function showPacks() {
-    if (view === "packs") return;
+    if (view === "packs" || !capabilities.packs) return;
 
     saveBrowseBeforeNavigation();
     search.invalidate();
@@ -345,7 +379,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
 
   const previousCriteria = useRef("");
   useEffect(() => {
-    const criteria = JSON.stringify([filters.criteriaKey(view), packFilter?.uuid]);
+    const criteria = JSON.stringify([source, filters.criteriaKey(view), packFilter?.uuid]);
     const resetPage = previousCriteria.current !== criteria;
     previousCriteria.current = criteria;
     const restoring = restoredPage.current !== null;
@@ -383,7 +417,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
     // The browse state above is part of the dependency list; the helpers
     // themselves only read that state for the current render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, filters.searchQuery, searchRevision, filters.sortBy, filters.bpm, filters.bpmType,
+  }, [view, source, filters.searchQuery, searchRevision, filters.sortBy, filters.bpm, filters.bpmType,
     filters.sampleType, filters.instruments, filters.genres, filters.excludedInstruments,
     filters.excludedGenres, filters.tags, filters.excludedTags, currentPage,
     filters.musicKey, filters.chordType, packFilter]);
@@ -398,7 +432,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
   return {
     filters, search, selection, downloads,
     savedSearches: saved.savedSearches,
-    view, packFilter, bpmOpen, tagsExpanded,
+    view, source, capabilities, packFilter, bpmOpen, tagsExpanded,
     currentPage, filtersActive,
     showResults: view === "packs" || filters.query.length > 0 || filtersActive,
     resultCount: view === "packs" ? search.packs.length : search.results.length,
@@ -413,7 +447,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
     refreshSearch, changePage, loadMore, clearPackFilter,
     handleSearchInput, handleSearchKeyDown, handleTagClick,
     downloadSelected, saveCurrentSearch, applySavedSearch, removeSavedSearch: saved.remove,
-    handlePackClick, showSamples, showPacks, navigateHistory, rememberScroll,
+    handlePackClick, showSamples, showPacks, changeSource, navigateHistory, rememberScroll,
     playPrevious: () => playSibling(-1),
     playNext: () => playSibling(1),
     applyMatch,

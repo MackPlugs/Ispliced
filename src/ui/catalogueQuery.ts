@@ -1,31 +1,7 @@
-import type { BpmFilter, BpmFilterType } from "./bpm";
-import type { ChordType, MusicKey, SpliceSampleType, SpliceSortBy, SpliceTag } from "../splice/entities";
-import {
-  SpliceSample, SpliceSamplePack, SpliceSearchRequest, SpliceSearchResponse,
-  createPackSearchRequest, createSearchRequest,
-} from "../splice/api";
+import { SpliceSearchRequest, createPackSearchRequest, createSearchRequest } from "../splice/api";
+import type { CatalogueFilters, Constraint, SearchPage } from "../catalogue/types";
 
-export type CatalogueFilters = {
-  view: "samples" | "packs";
-  sortBy: SpliceSortBy;
-  bpm: BpmFilter | undefined;
-  bpmType: BpmFilterType;
-  sampleType: SpliceSampleType | "any";
-  instruments: Set<string>;
-  genres: Set<string>;
-  excludedInstruments: Set<string>;
-  excludedGenres: Set<string>;
-  tags: SpliceTag[];
-  excludedTags: SpliceTag[];
-  musicKey: MusicKey | null;
-  chordType: ChordType | null;
-  packFilter: SpliceSamplePack | null;
-  filtersActive: boolean;
-};
-
-export type Constraint = { name: string; uuid: string };
-
-export type SearchPage = SpliceSearchResponse<SpliceSample | SpliceSamplePack>["data"]["assetsSearch"];
+export type { CatalogueFilters, Constraint, SearchPage } from "../catalogue/types";
 
 /** The GraphQL variables for the current filters. */
 export function buildSearchPayload(

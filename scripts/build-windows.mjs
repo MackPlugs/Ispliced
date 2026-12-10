@@ -68,9 +68,20 @@ export function verifyVersions() {
 
 function releaseNotes(version) {
   return [
-    `Portable Windows build and NSIS installer for Ispliced ${version}.`,
+    `Ispliced ${version}.`,
     "",
-    "The portable exe needs the Microsoft Edge WebView2 runtime; the installer sets it up automatically.",
+    "**New: LANDR catalogue.** Browse, audition and save LANDR Samples next to",
+    "Splice, with the same filters (instruments, genres, tags, key, BPM, type),",
+    "sorting, pagination, preview player and WAV exports. Splice stays the default",
+    "catalogue; switch with the tabs above the search bar. LANDR has no pack",
+    "browsing yet and no Exclude filter, so those controls are hidden on its tab.",
+    "",
+    "Also in this release: previews are cached across sources, waveforms render",
+    "for both catalogues, and back/forward and saved searches restore the active",
+    "catalogue along with the rest of the browse state.",
+    "",
+    "The portable exe needs the Microsoft Edge WebView2 runtime; the installer sets",
+    "it up automatically.",
   ].join("\n");
 }
 

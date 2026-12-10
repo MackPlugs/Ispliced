@@ -28,7 +28,7 @@ export default function ResultsPane({
   downloadingPackId: string | null;
   resultContainer: RefObject<HTMLDivElement | null>;
   onScroll: () => void;
-  onPackClick: PackClickHandler;
+  onPackClick?: PackClickHandler;
   onDownloadPack: (pack: SpliceSamplePack) => void;
   onToggleSample: (uuid: string) => void;
   onTagClick: TagClickHandler;
@@ -79,7 +79,7 @@ export default function ResultsPane({
         >
           {view === "packs"
             ? packs.map((pack, index) =>
-                <PackCard key={pack.uuid} pack={pack} onOpen={onPackClick}
+                <PackCard key={pack.uuid} pack={pack} onOpen={onPackClick ?? (() => {})}
                   onDownload={onDownloadPack}
                   downloading={downloadingPackId === pack.uuid}
                   downloadDisabled={downloadingPackId !== null}

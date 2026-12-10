@@ -1,10 +1,12 @@
 import { useRef, useState } from "react";
 
+import { searchLandr } from "../catalogue/landr/search";
+import type { CatalogueSourceId } from "../catalogue/types";
+import { errorMessage } from "../errors";
 import { SpliceSample, SpliceSamplePack, SpliceSearchRequest, createSearchRequest } from "../splice/api";
 import { SpliceTag } from "../splice/entities";
 import { findMatchingPacks, PackSearchCache, readSearchResponse } from "../splice/packs";
 import { spliceSearch } from "../splice/searchClient";
-import { errorMessage } from "../errors";
 import {
   CatalogueFilters, Constraint, SearchPage, buildSearchPayload, constraintsOf,
 } from "./catalogueQuery";
@@ -12,7 +14,7 @@ import {
 const RESPONSE_CACHE_LIMIT = 64;
 
 /** Runs catalogue searches, reusing responses and the pack discovery cache. */
-export function useCatalogueSearch(filters: CatalogueFilters) {
+export function useCatalogueSearch(filters: CatalogueFilters, source: CatalogueSourceId) {
   const [results, setResults] = useState<SpliceSample[]>([]);
   const [packs, setPacks] = useState<SpliceSamplePack[]>([]);
   const [totalPages, setTotalPages] = useState(0);
@@ -64,7 +66,7 @@ export function useCatalogueSearch(filters: CatalogueFilters) {
     return request;
   }
 
-  async function loadPage(payload: SpliceSearchRequest, isCurrent: () => boolean) {
+  async function loadSplicePage(payload: SpliceSearchRequest, isCurrent: () => boolean) {
     if (filters.view === "packs" && filters.filtersActive) {
       return findMatchingPacks(payload, cachedSearch, isCurrent, matchingPacksCache.current);
     }
@@ -79,7 +81,7 @@ export function useCatalogueSearch(filters: CatalogueFilters) {
     return data;
   }
 
-  /** Packs show facet counts from an unfiltered sample search, not from their own page. */
+  /** Splice's pack facet counts come from an unfiltered sample search, not their own page. */
   async function facetsFor(data: SearchPage, isCurrent: () => boolean) {
     if (filters.view !== "packs" || filters.filtersActive) return data;
 
@@ -114,16 +116,17 @@ export function useCatalogueSearch(filters: CatalogueFilters) {
   async function updateSearch(query: string, page: number, randomSeed: string): Promise<boolean> {
     const run = ++sequence.current;
     const isCurrent = () => run === sequence.current;
-    const payload = buildSearchPayload(filters, query, page, randomSeed);
 
     setLoading(true);
     setError(null);
     try {
-      const data = await loadPage(payload, isCurrent);
+      const data = source === "splice"
+        ? await loadSplicePage(buildSearchPayload(filters, query, page, randomSeed), isCurrent)
+        : await searchLandr(filters, query, page, randomSeed);
       if (data == null || !isCurrent()) return false;
       applyPage(data);
 
-      const facets = await facetsFor(data, isCurrent);
+      const facets = source === "splice" ? await facetsFor(data, isCurrent) : data;
       if (facets == null || !isCurrent()) return false;
       applyFacets(facets);
       return true;

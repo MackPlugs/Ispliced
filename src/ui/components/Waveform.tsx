@@ -1,10 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
-import { IN_TAURI } from "../../native";
+import { httpFetch } from "../../http";
 import { usePlayerProgress } from "../player";
-
-// The Tauri HTTP client bypasses CORS, but only exists inside the Tauri shell.
-const fetch = IN_TAURI ? tauriFetch : window.fetch.bind(window);
 
 /** The flat line shown in place of a waveform that hasn't loaded yet. */
 const EMPTY_WAVEFORM: number[] = new Array(64).fill(0);
@@ -38,9 +34,9 @@ function waveformPath(data: number[]) {
 }
 
 /**
- * Displays the amplitude waveform of a sample, given the URL to its Splice
- * "waveform" asset file (a JSON array of normalized amplitudes). The waveform
- * is fetched lazily, when the component first becomes visible.
+ * Displays the amplitude waveform of a sample, given the URL to its catalogue
+ * "waveform" asset (a JSON amplitude array, or LANDR's `{ dataPoints }`). The
+ * waveform is fetched lazily, when the component first becomes visible.
  */
 export default function Waveform(
   { src, active = false, onSeek, className }: {
@@ -76,7 +72,7 @@ export default function Waveform(
 
       observer.disconnect();
 
-      const resp = await fetch(src).catch(err => {
+      const resp = await httpFetch(src).catch(err => {
         console.error("failed to fetch waveform:", err);
         return null;
       });
@@ -86,14 +82,14 @@ export default function Waveform(
 
       // Splice serves these gzipped, but the plugin-http client doesn't always
       // transparently decompress them like a browser fetch would.
-      let data: number[];
-      if (resp.headers.get("content-encoding") == "gzip") {
-        const stream = (await resp.blob()).stream()
-          .pipeThrough(new DecompressionStream("gzip"));
+      const parsed = resp.headers.get("content-encoding") == "gzip"
+        ? await new Response((await resp.blob()).stream().pipeThrough(new DecompressionStream("gzip"))).json()
+        : await resp.json();
 
-        data = await new Response(stream).json();
-      } else {
-        data = await resp.json();
+      const data = waveformPoints(parsed);
+      if (data == null) {
+        console.error("unexpected waveform payload:", parsed);
+        return;
       }
 
       if (!cancelled) {
@@ -155,6 +151,14 @@ export default function Waveform(
       </svg>
     </div>
   );
+}
+
+/** Accepts both the plain array Splice serves and LANDR's `{ dataPoints }`. */
+function waveformPoints(payload: unknown): number[] | null {
+  const points = Array.isArray(payload) ? payload : (payload as { dataPoints?: unknown })?.dataPoints;
+  if (!Array.isArray(points)) return null;
+
+  return points.length > 0 && typeof points[0] === "number" ? points as number[] : null;
 }
 
 function rememberWaveform(src: string, data: number[]) {

@@ -11,6 +11,7 @@ import BrowseToolbar from "./BrowseToolbar";
 import FilterBar from "./FilterBar";
 import PackFilterBanner from "./PackFilterBanner";
 import ResultsPane from "./ResultsPane";
+import SourceTabs from "./SourceTabs";
 import TagFilters from "./TagFilters";
 
 /** Renders the browse screen; all of its state lives in `useBrowse`. */
@@ -72,6 +73,8 @@ export default function BrowseView({ browse, sampleDirMissing, onOpenSettings }:
               onClick={downloads.dismissNotice}><X className="size-4" /></Button>}
         </Alert>}
 
+      <SourceTabs value={browse.source} onChange={browse.changeSource} />
+
       <BrowseToolbar
         view={browse.view}
         query={filters.query}
@@ -99,6 +102,7 @@ export default function BrowseView({ browse, sampleDirMissing, onOpenSettings }:
         <p className="text-sm text-muted">Browse packs by name. Audio filters find packs containing matching samples.</p>}
 
       <FilterBar
+        canExclude={browse.capabilities.excludeFilters}
         knownInstruments={search.knownInstruments}
         knownGenres={search.knownGenres}
         instruments={instrumentValues}
@@ -133,7 +137,7 @@ export default function BrowseView({ browse, sampleDirMissing, onOpenSettings }:
           onExpandedChange={browse.setTagsExpanded}
         />}
 
-      {filteredPack != null &&
+      {filteredPack != null && browse.capabilities.packs &&
         <PackFilterBanner
           pack={filteredPack}
           downloading={downloads.downloadingPackId === filteredPack.uuid}
@@ -171,7 +175,7 @@ export default function BrowseView({ browse, sampleDirMissing, onOpenSettings }:
         downloadingPackId={downloads.downloadingPackId}
         resultContainer={browse.resultContainer}
         onScroll={browse.rememberScroll}
-        onPackClick={browse.handlePackClick}
+        onPackClick={browse.capabilities.packs ? browse.handlePackClick : undefined}
         onDownloadPack={downloadPack}
         onToggleSample={selection.toggle}
         onTagClick={browse.handleTagClick}

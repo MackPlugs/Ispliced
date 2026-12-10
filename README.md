@@ -40,6 +40,9 @@ fork, commit [`15db3b6`](https://github.com/MackPlugs/Ispliced/commit/15db3b65e5
 
 These additions were made after cloning the original repository:
 
+- **LANDR catalogue tab:** search and audition LANDR Samples next to Splice from the
+  catalogue tabs, with the same filters, sorting, previews, drag-and-drop and WAV
+  exports. Splice remains the default catalogue.
 - **Sample packs tab:** a dedicated artwork grid with pack-name search. The
   sample search filters and sorting controls are also available when finding packs.
 - **Pack details and tag exclusion:** pack cards show the sample count, provider and

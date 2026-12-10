@@ -1,11 +1,15 @@
 import { SpliceSamplePack } from "../splice/api";
 import { ChordType, MusicKey, SpliceSampleType, SpliceSortBy, SpliceTag } from "../splice/entities";
+import { isCatalogueSource } from "../catalogue/sources";
+import { DEFAULT_SOURCE } from "../catalogue/types";
+import type { CatalogueSourceId } from "../catalogue/types";
 import type { BpmFilter, BpmFilterType } from "./bpm";
 
 /** A named browse state that can be restored later. */
 export type SavedSearch = {
   id: string;
   name: string;
+  source: CatalogueSourceId;
   view: "samples" | "packs";
   query: string;
   sortBy: SpliceSortBy;
@@ -35,6 +39,7 @@ export function normalizeSearch(value: unknown): SavedSearch | null {
   return {
     id: record.id,
     name: record.name,
+    source: isCatalogueSource(record.source) ? record.source : DEFAULT_SOURCE,
     view: record.view === "packs" ? "packs" : "samples",
     query: typeof record.query === "string" ? record.query : "",
     sortBy: SORT_OPTIONS.includes(record.sortBy as SpliceSortBy) ? record.sortBy as SpliceSortBy : "relevance",

@@ -38,7 +38,7 @@ export type CatalogueFilters = {
   excludedTags: SpliceTag[];
   musicKey: MusicKey | null;
   chordType: ChordType | null;
-  packFilter: SpliceSamplePack | null;
+  packFilter: CataloguePack | null;
   filtersActive: boolean;
 };
 
@@ -52,3 +52,6 @@ export type SearchPage = SpliceSearchResponse<SpliceSample | SpliceSamplePack>["
  * results and on fixtures.
  */
 export type CatalogueSample = SpliceSample & { source?: CatalogueSourceId };
+
+/** A catalogue pack shaped like Splice's, with its source for pack downloads. */
+export type CataloguePack = SpliceSamplePack & { source?: CatalogueSourceId };

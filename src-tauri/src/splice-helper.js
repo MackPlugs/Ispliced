@@ -1,85 +1,106 @@
 (function () {
-  if (window.__spliceHelperReady) return;
+  const GRAPHQL_URL = "https://surfaces-graphql.splice.com/graphql";
+  // Only the API document may relay searches, including after navigation.
+  if (location.origin !== new URL(GRAPHQL_URL).origin || window.__spliceHelperReady) return;
   window.__spliceHelperReady = true;
 
-  var GRAPHQL_URL = "https://surfaces-graphql.splice.com/graphql";
+  const loadedAt = Date.now();
+  const pending = new Set();
+  const completed = new Map();
 
-  // Tauri reliably injects __TAURI_INTERNALS__ into capability-granted remote
-  // pages, but the high-level window.__TAURI__ global may not be present. Prefer
-  // the global when available; otherwise build a minimal emit/listen on top of
-  // the internals (the same commands the high-level API uses).
   function getEventApi() {
-    if (window.__TAURI__ && window.__TAURI__.event) {
-      return window.__TAURI__.event;
-    }
-    var internals = window.__TAURI_INTERNALS__;
-    if (!internals || !internals.invoke || !internals.transformCallback) {
-      return null;
-    }
+    if (window.__TAURI__?.event) return window.__TAURI__.event;
+    const internals = window.__TAURI_INTERNALS__;
+    if (!internals?.invoke || !internals.transformCallback) return null;
     return {
-      emit: function (event, payload) {
-        return internals.invoke("plugin:event|emit", { event: event, payload: payload });
-      },
-      listen: function (event, handler) {
-        return internals.invoke("plugin:event|listen", {
-          event: event,
-          target: { kind: "Any" },
-          handler: internals.transformCallback(handler)
-        });
-      }
+      emit: (event, payload) => internals.invoke("plugin:event|emit", { event, payload }),
+      listen: (event, handler) => internals.invoke("plugin:event|listen", {
+        event, target: { kind: "Any" }, handler: internals.transformCallback(handler)
+      })
     };
   }
 
-  function start() {
-    var event = getEventApi();
-    if (!event) { setTimeout(start, 100); return; }
-
-    // The main window retransmits until the helper is ready. A slow request
-    // must not turn each retransmission into another concurrent GraphQL fetch.
-    var requests = new Map();
-    event.listen("splice-search", async function (msg) {
-      var id = msg.payload.id;
-      var body = msg.payload.body;
-      if (requests.has(id)) {
-        var previous = requests.get(id);
-        if (previous) event.emit("splice-result", previous);
-        return;
-      }
-      requests.set(id, null);
-      function reply(payload) {
-        requests.set(id, payload);
-        if (requests.size > 64) {
-          for (var entry of requests) {
-            if (entry[1] !== null) { requests.delete(entry[0]); break; }
-          }
-        }
-        event.emit("splice-result", payload);
-      }
-      var lastErr = null;
-
-      // Cloudflare clearance can take a moment after the page loads, so retry
-      // a few times before giving up.
-      for (var attempt = 0; attempt < 4; attempt++) {
+  async function search(id, body, log) {
+    const startedAt = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    let lastError = "Splice search failed";
+    try {
+      for (let attempt = 0; attempt < 4; attempt++) {
         try {
-          var resp = await fetch(GRAPHQL_URL, {
+          const response = await fetch(GRAPHQL_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: body
+            body,
+            signal: controller.signal
           });
-          var text = await resp.text();
-          if (resp.ok) {
-            reply({ id: id, ok: true, body: text });
-            return;
+          const text = await response.text();
+          const challenge = response.headers.get("cf-mitigated") === "challenge";
+          if (response.ok && !challenge) {
+            // A challenge page must never reach the UI's JSON parser.
+            try {
+              JSON.parse(text);
+            }
+            catch {
+              log("error", `[${id}] got a non-JSON response`);
+              return { ok: false, error: "Splice returned a non-JSON response. Browser verification may be required." };
+            }
+            return { ok: true, body: text };
           }
-          lastErr = "Splice returned HTTP " + resp.status;
-        } catch (e) {
-          lastErr = String(e);
+          lastError = challenge
+            ? "Splice requires browser verification (HTTP " + response.status + ")."
+            : "Splice returned HTTP " + response.status;
+          if (![403, 408, 429].includes(response.status) && response.status < 500) break;
         }
-        await new Promise(function (r) { setTimeout(r, 700); });
+        catch (error) {
+          if (controller.signal.aborted) break;
+          lastError = String(error);
+        }
+        if (attempt < 3 && !controller.signal.aborted) {
+          await new Promise(resolve => setTimeout(resolve, 700 * 2 ** attempt));
+        }
+        if (controller.signal.aborted) break;
       }
+      if (controller.signal.aborted) lastError = "Splice search timed out.";
+      log("error", `[${id}] giving up after ${Date.now() - startedAt}ms: ${lastError}`);
+      return { ok: false, error: lastError };
+    }
+    finally {
+      clearTimeout(timer);
+    }
+  }
 
-      reply({ id: id, ok: false, error: lastErr || "unknown error" });
-    });
+  function start() {
+    const event = getEventApi();
+    if (!event) { setTimeout(start, 100); return; }
+    const emit = (name, payload) => event.emit(name, payload).catch(console.error);
+
+    // The main window relays the helper's liveness to its watchdog through these logs.
+    const log = (level, message) => emit("splice-helper-log", { timestamp: Date.now(), level, message });
+
+    log("info", `ready after ${Date.now() - loadedAt}ms at ${location.origin}${location.pathname}`);
+
+    event.listen("splice-search", async ({ payload: { id, body } }) => {
+      if (typeof id !== "string" || typeof body !== "string") return;
+      const duplicate = pending.has(id) || completed.has(id);
+      log("debug", `[${id}] received ${duplicate ? "duplicate " : ""}request (${body.length} chars)`);
+      // The frontend sends requests repeatedly until it gets a result.
+      if (completed.has(id)) {
+        emit("splice-result", completed.get(id));
+        return;
+      }
+      if (pending.has(id)) return;
+      pending.add(id);
+      try {
+        const result = { id, ...await search(id, body, log) };
+        completed.set(id, result);
+        if (completed.size > 32) completed.delete(completed.keys().next().value);
+        emit("splice-result", result);
+      }
+      finally {
+        pending.delete(id);
+      }
+    }).catch(console.error);
   }
 
   start();

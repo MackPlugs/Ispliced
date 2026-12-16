@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { downloadPack } from "../src/splice/downloadPack";
+import { downloadPack, fetchSplicePackPage, PackSamplePage } from "../src/splice/downloadPack";
 import { samplePath } from "../src/splice/samplePath";
 import { createSearchRequest } from "../src/splice/api";
 import { readSearchResponse } from "../src/splice/packs";
@@ -15,7 +15,7 @@ describe("whole pack downloads", () => {
     let release!: () => void;
     const waiting = new Promise<void>(resolve => { release = resolve; });
     let finished = false;
-    const job = downloadPack(pack, async body => {
+    const fetchPage = fetchSplicePackPage(pack, async body => {
       const request = JSON.parse(body);
       expect(request.variables.filepath).toBe("");
       expect(request.variables.tags).toEqual([]);
@@ -24,7 +24,8 @@ describe("whole pack downloads", () => {
       pages.push(request.variables.page);
       request.variables.limit = 2;
       return mockSearch(JSON.stringify(request));
-    }, async (sample, path) => { await waiting; saved.push(sample.uuid); expect(path).toMatch(/\.wav$/); }, () => {})
+    });
+    const job = downloadPack(pack, fetchPage, async (sample, path) => { await waiting; saved.push(sample.uuid); expect(path).toMatch(/\.wav$/); }, () => {})
       .then(result => { finished = true; return result; });
     await new Promise(resolve => setTimeout(resolve, 0));
     expect(finished).toBe(false);
@@ -39,10 +40,11 @@ describe("whole pack downloads", () => {
   it("deduplicates repeated IDs, keeps conflicting names separate and reports failures", async () => {
     const paths: string[] = [];
     let active = 0, maximum = 0;
-    const result = await downloadPack(pack, async () => JSON.stringify({ data: { assetsSearch: {
+    const fetchPage = async (): Promise<PackSamplePage> => ({
       items: [sample, sample, { ...sample, uuid: "other" }, { ...sample, uuid: "bad" }],
-      pagination_metadata: { currentPage: 1, totalPages: 1 },
-    } } }), async (item, path) => {
+      totalPages: 1,
+    });
+    const result = await downloadPack(pack, fetchPage, async (item, path) => {
       active++; maximum = Math.max(maximum, active);
       try {
         paths.push(path);
@@ -57,8 +59,9 @@ describe("whole pack downloads", () => {
   });
 
   it("rejects failed listing requests and empty packs", async () => {
-    await expect(downloadPack(pack, async () => '{"errors":[{"message":"Network error"}]}', async () => {}, () => {})).rejects.toThrow("Network error");
-    await expect(downloadPack(pack, async () => '{"data":{"assetsSearch":{"items":[],"pagination_metadata":{"totalPages":0}}}}', async () => {}, () => {})).rejects.toThrow("No samples");
+    const failed = fetchSplicePackPage(pack, async () => '{"errors":[{"message":"Network error"}]}');
+    await expect(downloadPack(pack, failed, async () => {}, () => {})).rejects.toThrow("Network error");
+    await expect(downloadPack(pack, async () => ({ items: [], totalPages: 0 }), async () => {}, () => {})).rejects.toThrow("No samples");
   });
 
   it("keeps untrusted sample names inside the pack directory", () => {

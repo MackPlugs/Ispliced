@@ -72,19 +72,23 @@ export default function Waveform(
 
       observer.disconnect();
 
-      const resp = await httpFetch(src).catch(err => {
-        console.error("failed to fetch waveform:", err);
-        return null;
-      });
+      let parsed: unknown;
+      try {
+        const resp = await httpFetch(src);
+        if (!resp.ok) {
+          await resp.body?.cancel();
+          throw new Error(`waveform request failed (${resp.status})`);
+        }
 
-      if (resp == null)
+        // Splice serves these gzipped, but the plugin-http client doesn't always
+        // transparently decompress them like a browser fetch would.
+        parsed = resp.headers.get("content-encoding") == "gzip"
+          ? await new Response((await resp.blob()).stream().pipeThrough(new DecompressionStream("gzip"))).json()
+          : await resp.json();
+      } catch (error) {
+        console.error("failed to load waveform:", error);
         return;
-
-      // Splice serves these gzipped, but the plugin-http client doesn't always
-      // transparently decompress them like a browser fetch would.
-      const parsed = resp.headers.get("content-encoding") == "gzip"
-        ? await new Response((await resp.blob()).stream().pipeThrough(new DecompressionStream("gzip"))).json()
-        : await resp.json();
+      }
 
       const data = waveformPoints(parsed);
       if (data == null) {

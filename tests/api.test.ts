@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createPackSearchRequest, createSearchRequest } from "../src/splice/api";
+import { createPackSearchRequest, createRandomSeed, createSearchRequest } from "../src/splice/api";
 
 describe("catalogue queries", () => {
   it("requests the pack metadata shown on the cards", () => {
@@ -13,5 +13,9 @@ describe("catalogue queries", () => {
 
   it("searches samples by default", () => {
     expect(createSearchRequest("kick").query).toContain("asset_type_slug: sample");
+  });
+
+  it("creates ten-digit random seeds for Splice", () => {
+    for (let i = 0; i < 1000; i++) expect(createRandomSeed()).toMatch(/^\d{10}$/);
   });
 });

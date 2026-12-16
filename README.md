@@ -27,8 +27,7 @@ fork, commit [`15db3b6`](https://github.com/MackPlugs/Ispliced/commit/15db3b65e5
   WAV files to a chosen sample folder and drag them into another application.
 - **Pack context:** show pack artwork with a sample and click it to filter the
   sample list to that pack.
-- **Export settings:** optional placeholder files for dragging before a download
-  finishes, MP3 delay trimming, and Windows path-length handling.
+- **Export settings:** MP3 delay trimming and Windows path-length handling.
 - **Desktop preferences:** configurable sample folder, dark/light appearance,
   saved settings and missing-folder warnings.
 - **Update support:** release checks, update notifications, changelogs and
@@ -42,9 +41,11 @@ These additions were made after cloning the original repository:
 
 - **LANDR catalogue tab:** search and audition LANDR Samples next to Splice from the
   catalogue tabs, with the same filters, sorting, previews, drag-and-drop and WAV
-  exports. Splice remains the default catalogue.
-- **Sample packs tab:** a dedicated artwork grid with pack-name search. The
-  sample search filters and sorting controls are also available when finding packs.
+  exports. LANDR packs can be browsed, opened and downloaded too (LANDR keeps the
+  normal filters but not **Exclude**). Splice remains the default catalogue.
+- **Sample packs tab:** a dedicated artwork grid with pack-name search, available for
+  both Splice and LANDR. The sample search filters and sorting controls are also
+  available when finding packs.
 - **Pack details and tag exclusion:** pack cards show the sample count, provider and
   genre, and the tag row has an **Exclude** mode that filters tags out instead of in.
 - **Saved searches:** name the current query, filters and view, then reload them from
@@ -73,6 +74,20 @@ These additions were made after cloning the original repository:
 - **Tempo-locked preview:** the player stretches a loop to a target BPM with its
   pitch preserved, so previews sit in time with the project. The target and the
   lock state are remembered.
+- **Key-locked preview and quiet boost:** transpose a loop with a known key to a
+  target key while keeping its tempo, and lift very quiet previews towards full
+  scale while playing (about +18 dB at most, never clipping; switchable in Settings).
+- **Reliable Splice search:** the hidden search helper runs on the API origin to avoid
+  CORS preflight challenges, retries transient failures, detects Cloudflare
+  verification pages, and recovers a helper that failed to load (for example when
+  the app started offline).
+- **Safe sample files and drags:** partial or empty files are ignored and failed
+  writes are deleted; drags only start while the mouse button is still held, and a
+  sample prepared during a click can be dragged next time.
+- **Library history:** every drag from the library records when it was last used;
+  a **Last used** column and **Any use / Used / Never used** filter help rediscover
+  or spot forgotten samples. Tempo is detected from the audio when the file name
+  has no BPM, and text columns sort naturally (`Kick 2` before `Kick 10`).
 - **Loop, A/B and always-on-top:** loop a preview, flip between the last two
   samples with A/B, and pin the window above other applications.
 - **Per-sample and batch downloads:** every result row has a download button next
@@ -112,9 +127,10 @@ These additions were made after cloning the original repository:
 ## Browse samples and packs
 
 Use **Samples** to search individual sounds or **Sample packs** to browse pack
-artwork and search by pack name. Audio filters on the packs tab find packs
-containing matching samples. If more matching sample pages remain, choose
-**Load more packs** to continue discovering packs. It reports how many pages
+artwork and search by pack name. Both Splice and LANDR have packs; LANDR pack
+searches are paged directly by the catalogue. Audio filters on the packs tab find
+packs containing matching samples. On Splice, if more matching sample pages remain,
+choose **Load more packs** to continue discovering packs. It reports how many pages
 have been scanned and stays available while none of the scanned pages match
 yet; loading more keeps the pack grid where you were, and brings newly found
 packs into view when you had reached the end of the list. A name search with
@@ -160,19 +176,23 @@ mock mode does not download audio or write files.
 Open **Library** to index the sample folder you download into. **Scan folder**
 rebuilds the index and shows progress while it hashes and analyses each file;
 **Cancel** stops it and keeps the previous index. Each row shows the pack,
-instrument, loop type, key and BPM parsed from the file name. Star a row to mark
-it a favourite, and **Favourites** narrows the list to those stars. **Duplicates**
-shows files whose contents match, badged with how many copies exist.
+instrument, loop type, key and BPM parsed from the file name, plus when the file
+was last dragged out. Loops without a BPM in their name get one from their audio
+during analysis. Star a row to mark it a favourite, and **Favourites** narrows the
+list to those stars. **Duplicates** shows files whose contents match, badged with
+how many copies exist.
 
-Filter by instrument, type, key or BPM range, and click a column header to sort
-by it. **Clear filters** resets the row. Use the checkboxes to select files, then
-**Add selected** to place them in a named collection; collections persist in
-`collections.json` and list saved paths that have disappeared from the folder.
+Filter by instrument, type, key, BPM range or usage (**Used** / **Never used**),
+and click a column header to sort by it; names sort naturally. **Clear filters**
+resets the row. Use the checkboxes to select files, then **Add selected** to place
+them in a named collection; collections persist in `collections.json` and list
+saved paths that have disappeared from the folder.
 
 The waveform icon on a row opens **similar sounds**, ranked by timbre, rhythm or a
 combination of both against the rest of the index. Drag any row into your DAW to
-use it. The index is stored next to `config.json`, favourites live in
-`favorites.json`, and all of it survives restarts.
+use it; the usage history lives in `usage.json` beside the index. The index is
+stored next to `config.json`, favourites live in `favorites.json`, and all of it
+survives restarts.
 
 ## Match a local loop
 

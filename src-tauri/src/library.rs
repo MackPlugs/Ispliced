@@ -25,7 +25,7 @@ const MIN_BPM: u32 = 1;
 const MAX_BPM: u32 = 300;
 const PROGRESS_EVERY: usize = 10;
 /// Bumped when the embedding layout changes, so old indexes are re-analysed.
-const ANALYSIS_VERSION: u32 = 2;
+const ANALYSIS_VERSION: u32 = 3;
 const TIMBRE_WEIGHT: f32 = 0.8;
 const RHYTHM_WEIGHT: f32 = 0.2;
 
@@ -168,21 +168,38 @@ fn enrich(entry: &mut LibraryEntry) {
         entry.hash = hash_file(path).ok();
     }
     if entry.embedding.is_none() || entry.analysis_version != ANALYSIS_VERSION {
-        entry.embedding = embed(path);
+        let analysis = analyze(path);
+        entry.embedding = analysis.embedding;
         entry.analysis_version = if entry.embedding.is_some() { ANALYSIS_VERSION } else { 0 };
+
+        // Files whose names don't carry a tempo get one from their audio instead.
+        if entry.bpm.is_none() && entry.kind != "one-shot" {
+            entry.bpm = analysis.bpm;
+        }
     }
 }
 
-/// Timbre plus rhythm, so harmonic and rhythmic similarity can be compared separately.
-fn embed(path: &Path) -> Option<String> {
-    let samples = keydet::window(path).ok()?;
-    let mut values = mean_per_bin(&keydet::timbre(&samples));
-    if values.len() < MODEL_BINS {
-        return None;
-    }
+struct AudioAnalysis {
+    embedding: Option<String>,
+    bpm: Option<u32>,
+}
 
-    values.extend_from_slice(&rhythm::analyze(&samples, keydet::TARGET_RATE).features);
-    Some(encode_embedding(&values))
+/// Timbre plus rhythm, so harmonic and rhythmic similarity can be compared separately.
+fn analyze(path: &Path) -> AudioAnalysis {
+    let Some(samples) = keydet::window(path).ok() else {
+        return AudioAnalysis { embedding: None, bpm: None };
+    };
+
+    let rhythm = rhythm::analyze(&samples, keydet::TARGET_RATE);
+    let mut values = mean_per_bin(&keydet::timbre(&samples));
+    let embedding = if values.len() < MODEL_BINS {
+        None
+    } else {
+        values.extend_from_slice(&rhythm.features);
+        Some(encode_embedding(&values))
+    };
+
+    AudioAnalysis { embedding, bpm: rhythm.bpm }
 }
 
 fn hash_file(path: &Path) -> Result<String, String> {
@@ -527,6 +544,7 @@ fn carry_analysis(index: &mut LibraryIndex, previous: Option<&LibraryIndex>) {
         entry.hash.clone_from(&old.hash);
         entry.embedding.clone_from(&old.embedding);
         entry.analysis_version = old.analysis_version;
+        entry.bpm = old.bpm;
     }
 }
 
@@ -820,6 +838,47 @@ mod tests {
         assert_eq!(index.entries[0].duration_ms, 1000);
 
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn detects_bpm_from_audio_when_the_name_has_none() {
+        let root = std::env::temp_dir().join(format!("ispliced-bpm-{}", std::process::id()));
+        let loops = root.join("Pack").join("Drums").join("Loops");
+        std::fs::create_dir_all(&loops).unwrap();
+        let file = loops.join("click.wav");
+        write_click_track(&file, 120.0, 8.0);
+
+        let mut entry = describe(&root, &file);
+        assert_eq!(entry.bpm, None);
+        enrich(&mut entry);
+        let bpm = entry.bpm.expect("tempo was detected from the audio");
+        assert!((bpm as i32 - 120).abs() <= 2, "expected about 120 BPM, got {bpm}");
+
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    fn write_click_track(path: &Path, bpm: f32, seconds: f32) {
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 44100,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(path, spec).unwrap();
+        let rate = 44100.0f32;
+        let total = (seconds * rate) as usize;
+        let period = (60.0 / bpm * rate) as usize;
+        for i in 0..total {
+            let phase = i % period;
+            let sample = if phase < 400 {
+                let noise = if (phase * 7919 + 13) % 2 == 0 { 1.0 } else { -1.0 };
+                (noise * (1.0 - phase as f32 / 400.0) * 28000.0) as i16
+            } else {
+                0
+            };
+            writer.write_sample(sample).unwrap();
+        }
+        writer.finalize().unwrap();
     }
 
     fn write_wav(path: &Path) {

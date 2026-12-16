@@ -2,7 +2,7 @@ import { SpliceSample, SpliceSamplePack } from "./api";
 import { WavMetadata } from "./wav";
 
 /** Describes a sample for the WAV INFO chunk. */
-export function sampleWavMetadata(sample: SpliceSample, pack: SpliceSamplePack): WavMetadata {
+export function sampleWavMetadata(sample: SpliceSample, pack: SpliceSamplePack | undefined): WavMetadata {
   const name = sample.name.split(/[/\\]/).pop() ?? sample.uuid;
   const key = sample.key == null
     ? ""
@@ -11,7 +11,7 @@ export function sampleWavMetadata(sample: SpliceSample, pack: SpliceSamplePack):
 
   return {
     name,
-    pack: pack.name,
+    pack: pack?.name ?? "",
     comment: [key, bpm, sample.instrument ?? ""].filter(Boolean).join(" · "),
     software: "Ispliced",
   };

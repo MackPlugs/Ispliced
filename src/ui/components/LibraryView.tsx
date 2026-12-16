@@ -19,9 +19,10 @@ import {
 import { missingPaths } from "../collections";
 import { duplicateCounts } from "../libraryDuplicates";
 import {
-  DEFAULT_LIBRARY_SORT, EMPTY_LIBRARY_FILTERS, LibraryFilters, LibrarySort, LibrarySortColumn,
-  filterLibrary, sortLibrary, uniqueInstruments, uniqueKeys,
+  DEFAULT_LIBRARY_SORT, EMPTY_LIBRARY_FILTERS, LibraryEntryWithUsage, LibraryFilters,
+  LibrarySort, LibrarySortColumn, filterLibrary, sortLibrary, uniqueInstruments, uniqueKeys,
 } from "../libraryFilters";
+import { loadUsage, recordUsage, saveUsage, UsageLog } from "../libraryUsage";
 import { useCollections } from "../useCollections";
 import { useStableCallback } from "../useStableCallback";
 
@@ -45,6 +46,9 @@ export default function LibraryView() {
   const [scanning, setScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [usage, setUsage] = useState<UsageLog>({});
+  const usageRef = useRef(usage);
+  usageRef.current = usage;
   const [similarTo, setSimilarTo] = useState<LibraryEntry | null>(null);
   const [similar, setSimilar] = useState<SimilarMatch[]>([]);
   const [similarMode, setSimilarMode] = useState<SimilarMode>("combined");
@@ -58,6 +62,17 @@ export default function LibraryView() {
     loadLibrary()
       .then(setIndex)
       .catch(err => setError(errorMessage(err)));
+  }, []);
+
+  useEffect(() => {
+    void loadUsage().then(setUsage);
+  }, []);
+
+  const markUsed = useCallback((path: string) => {
+    const next = recordUsage(usageRef.current, path);
+    usageRef.current = next;
+    setUsage(next);
+    void saveUsage(next).catch(error => console.error("could not save usage history:", error));
   }, []);
 
   useEffect(() => {
@@ -94,12 +109,16 @@ export default function LibraryView() {
   );
 
   const entries = useMemo(() => {
-    const matched = filterLibrary(index?.entries ?? [], filters, duplicates);
+    const rows = (index?.entries ?? []).map(entry => ({
+      ...entry,
+      lastUsed: usage[entry.path] ?? null,
+    }));
+    const matched = filterLibrary(rows, filters, duplicates);
     if (collection == null) return sortLibrary(matched, sort);
 
     const saved = new Set(collection.paths);
     return sortLibrary(matched.filter(entry => saved.has(entry.path)), sort);
-  }, [index, filters, duplicates, collection, sort]);
+  }, [index, usage, filters, duplicates, collection, sort]);
 
   const pageCount = Math.max(1, Math.ceil(entries.length / LIBRARY_PAGE_SIZE));
   const safePage = Math.min(page, pageCount);
@@ -201,6 +220,7 @@ export default function LibraryView() {
         loading={similarLoading}
         mode={similarMode}
         onModeChange={changeSimilarMode}
+        onUse={markUsed}
         onBack={() => { setSimilarTo(null); setSimilar([]); }}
       />
     );
@@ -282,6 +302,21 @@ export default function LibraryView() {
           <SelectPopover>
             <ListBox items={keys.map(key => ({ id: key, name: key }))}>
               {(item: { id: string, name: string }) => <ListBoxItem id={item.id} textValue={item.name}>{item.name}<ListBoxItemIndicator /></ListBoxItem>}
+            </ListBox>
+          </SelectPopover>
+        </Select>
+
+        <Select aria-label="Library usage"
+          value={filters.usage}
+          onChange={value => setFilters(current => ({ ...current, usage: value as LibraryFilters["usage"] }))}
+          className="w-36"
+        >
+          <SelectTrigger><SelectValue className="truncate" /><SelectIndicator /></SelectTrigger>
+          <SelectPopover>
+            <ListBox>
+              <ListBoxItem id="any" textValue="Any use">Any use<ListBoxItemIndicator /></ListBoxItem>
+              <ListBoxItem id="used" textValue="Used">Used<ListBoxItemIndicator /></ListBoxItem>
+              <ListBoxItem id="never" textValue="Never used">Never used<ListBoxItemIndicator /></ListBoxItem>
             </ListBox>
           </SelectPopover>
         </Select>
@@ -385,6 +420,7 @@ export default function LibraryView() {
           onToggleSelected={toggleSelected}
           onToggleFavorite={toggleFavorite}
           onSimilar={showSimilar}
+          onUse={markUsed}
         />}
 
       {entries.length > LIBRARY_PAGE_SIZE &&
@@ -407,8 +443,8 @@ export default function LibraryView() {
   );
 }
 
-function LibraryTable({ entries, duplicates, sort, selected, onSort, onToggleSelected, onToggleFavorite, onSimilar }: {
-  entries: LibraryEntry[];
+function LibraryTable({ entries, duplicates, sort, selected, onSort, onToggleSelected, onToggleFavorite, onSimilar, onUse }: {
+  entries: LibraryEntryWithUsage[];
   duplicates: Map<string, number>;
   sort: LibrarySort;
   selected: Set<string>;
@@ -416,6 +452,7 @@ function LibraryTable({ entries, duplicates, sort, selected, onSort, onToggleSel
   onToggleSelected: (path: string) => void;
   onToggleFavorite: (entry: LibraryEntry) => void;
   onSimilar: (entry: LibraryEntry) => void;
+  onUse: (path: string) => void;
 }) {
   function changeSort(column: LibrarySortColumn) {
     onSort(sort.column === column
@@ -437,6 +474,7 @@ function LibraryTable({ entries, duplicates, sort, selected, onSort, onToggleSel
             <SortHeader column="key" label="Key" sort={sort} onSort={changeSort} />
             <SortHeader column="bpm" label="BPM" sort={sort} onSort={changeSort} />
             <SortHeader column="durationMs" label="Length" sort={sort} onSort={changeSort} />
+            <SortHeader column="lastUsed" label="Last used" sort={sort} onSort={changeSort} />
             <th className="w-10 pb-2"><span className="sr-only">Similar</span></th>
           </tr>
         </thead>
@@ -450,6 +488,7 @@ function LibraryTable({ entries, duplicates, sort, selected, onSort, onToggleSel
               onToggleSelected={onToggleSelected}
               onToggleFavorite={onToggleFavorite}
               onSimilar={onSimilar}
+              onUse={onUse}
             />
           ))}
         </tbody>
@@ -462,17 +501,18 @@ function LibraryTable({ entries, duplicates, sort, selected, onSort, onToggleSel
   );
 }
 
-const LibraryRow = memo(function LibraryRow({ entry, duplicateCount, selected, onToggleSelected, onToggleFavorite, onSimilar }: {
-  entry: LibraryEntry;
+const LibraryRow = memo(function LibraryRow({ entry, duplicateCount, selected, onToggleSelected, onToggleFavorite, onSimilar, onUse }: {
+  entry: LibraryEntryWithUsage;
   duplicateCount: number;
   selected: boolean;
   onToggleSelected: (path: string) => void;
   onToggleFavorite: (entry: LibraryEntry) => void;
   onSimilar: (entry: LibraryEntry) => void;
+  onUse: (path: string) => void;
 }) {
   return (
     <tr
-      onMouseDown={() => drag(entry.path)}
+      onMouseDown={() => { onUse(entry.path); drag(entry.path); }}
       className="cursor-grab select-none hover:bg-surface-secondary"
     >
       <td className="w-8">
@@ -508,6 +548,7 @@ const LibraryRow = memo(function LibraryRow({ entry, duplicateCount, selected, o
       <td className="tabular-nums">{entry.key ?? "—"}</td>
       <td className="tabular-nums">{entry.bpm ?? "—"}</td>
       <td className="tabular-nums text-muted">{formatDuration(entry.durationMs)}</td>
+      <td className="tabular-nums text-muted">{formatLastUsed(entry.lastUsed)}</td>
 
       <td className="w-10">
         <button
@@ -543,12 +584,13 @@ function SortHeader({ column, label, sort, onSort }: {
   );
 }
 
-function SimilarPanel({ target, matches, loading, mode, onModeChange, onBack }: {
+function SimilarPanel({ target, matches, loading, mode, onModeChange, onUse, onBack }: {
   target: LibraryEntry;
   matches: SimilarMatch[];
   loading: boolean;
   mode: SimilarMode;
   onModeChange: (mode: SimilarMode) => void;
+  onUse: (path: string) => void;
   onBack: () => void;
 }) {
   return (
@@ -591,7 +633,7 @@ function SimilarPanel({ target, matches, loading, mode, onModeChange, onBack }: 
                 {matches.map(match =>
                   <tr
                     key={match.path}
-                    onMouseDown={() => drag(match.path)}
+                    onMouseDown={() => { onUse(match.path); drag(match.path); }}
                     className="cursor-grab select-none hover:bg-surface-secondary"
                   >
                     <td className="max-w-[24rem] truncate py-1.5" title={match.path}>{match.name}</td>
@@ -623,6 +665,11 @@ function kindLabel(kind: LibraryEntry["kind"]) {
 
 function formatDuration(ms: number) {
   return ms ? `${(ms / 1000).toFixed(2)}s` : "—";
+}
+
+function formatLastUsed(ms: number | null | undefined) {
+  if (ms == null) return "—";
+  return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
 function numberOrNull(value: string) {

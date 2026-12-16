@@ -25,7 +25,7 @@ it("sends the WAV as a raw IPC body with encoded path headers", async () => {
   });
 });
 
-it("leaves the atomic header off for drag placeholders", async () => {
+it("leaves the atomic header off when an atomic write isn't requested", async () => {
   await writeSampleFile("C:/Samples", "Pack/kick.wav", new Uint8Array([1]));
 
   const [, , options] = invoke.mock.calls[0];

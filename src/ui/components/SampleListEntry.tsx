@@ -1,15 +1,16 @@
 import { Chip, ProgressCircle, ProgressCircleFillCircle, ProgressCircleTrack, ProgressCircleTrackCircle, Tooltip, TooltipContent, TooltipTrigger, toast } from "@heroui/react";
 import { Clock, Download, Metronome, Music2, Pause, Play } from "lucide-react";
 
-import { memo, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { startDrag } from "@crabnebula/tauri-plugin-drag";
 
-import { checkDirExists, checkFileExists, createPlaceholder, IN_TAURI, IS_WINDOWS, WINDOWS_MAX_PATH, writeSampleFile } from "../../native";
+import { checkDirExists, checkFileExists, IN_TAURI, IS_WINDOWS, WINDOWS_MAX_PATH, writeSampleFile } from "../../native";
 import { join } from "@tauri-apps/api/path";
 
 import { cfg } from "../../config";
 import { DRAG_PREVIEW_ICON } from "../../dragIcon";
 import { errorMessage } from "../../errors";
+import { PlaybackClaim } from "../playback";
 import { useIsCurrentPlayer, useIsCurrentPlaying, usePlayerActions } from "../player";
 import { packOf, trackOf } from "../sampleTrack";
 import { SpliceTag } from "../../splice/entities";
@@ -27,12 +28,52 @@ const getChordTypeDisplay = (type: string | null) =>
 export type TagClickHandler = (tag: SpliceTag) => void;
 export type PackClickHandler = (pack: SpliceSamplePack) => void;
 
+/** How far the mouse has to move for a press to count as an attempt to drag, in pixels. */
+const DRAG_THRESHOLD = 4;
+
+type MouseTracker = ReturnType<typeof trackMouse>;
+
+/** Tracks what has happened to the mouse button since it was pressed at the given position. */
+function trackMouse(startX: number, startY: number) {
+  const startedAt = performance.now();
+  let releasedAt: number | null = null;
+  let moved = false;
+
+  const handleUp = () => {
+    releasedAt ??= performance.now();
+  };
+
+  const handleMove = (ev: MouseEvent) => {
+    if (releasedAt == null && Math.hypot(ev.clientX - startX, ev.clientY - startY) >= DRAG_THRESHOLD) {
+      moved = true;
+    }
+  };
+
+  window.addEventListener("mouseup", handleUp, { capture: true });
+  window.addEventListener("mousemove", handleMove, { capture: true });
+
+  return {
+    stop: () => {
+      window.removeEventListener("mouseup", handleUp, { capture: true });
+      window.removeEventListener("mousemove", handleMove, { capture: true });
+    },
+
+    /** How long the button was held for, in milliseconds, or `null` if it's still held down. */
+    heldFor: () => (releasedAt == null ? null : Math.round(releasedAt - startedAt)),
+
+    /** Whether the mouse was moved while the button was held down. */
+    moved: () => moved,
+  };
+}
+
 /**
  * The shortest candidate path that fits the Windows shell, preferring the full one.
  * Returns `null` when even the bare file name is too long.
  */
-async function resolveDragPath(pack: SpliceSamplePack, sample: SpliceSample, sampleDir: string) {
-  const candidates = [samplePath(pack, sample), samplePath(pack, sample, "pack"), sampleFileName(sample)];
+async function resolveDragPath(pack: SpliceSamplePack | undefined, sample: SpliceSample, sampleDir: string) {
+  const candidates = pack == null
+    ? [sampleFileName(sample)]
+    : [samplePath(pack, sample), samplePath(pack, sample, "pack"), sampleFileName(sample)];
 
   for (const candidate of candidates) {
     const fullPath = await join(sampleDir, candidate);
@@ -43,7 +84,7 @@ async function resolveDragPath(pack: SpliceSamplePack, sample: SpliceSample, sam
 }
 
 /**
- * Provides a view describing a Splice sample.
+ * Provides a view describing a catalogue sample.
  */
 function SampleListEntryView(
   { sample, selected, onToggleSelected, onTagClick, onPackClick }: {
@@ -52,24 +93,31 @@ function SampleListEntryView(
     onToggleSelected: (uuid: string) => void,
     onTagClick: TagClickHandler,
 
-    /** Absent when the catalogue cannot open a pack's samples. */
+    /** Absent when the pack has no open action or cannot open a pack's samples. */
     onPackClick?: PackClickHandler
   }
 ) {
   const player = usePlayerActions();
   const isCurrent = useIsCurrentPlayer(sample.uuid);
   const playing = useIsCurrentPlaying(sample.uuid);
-  const [fgLoading, setFgLoading] = useState(false);
+  const [playPending, setPlayPending] = useState(false);
+  const [dragPending, setDragPending] = useState(false);
   const [saving, setSaving] = useState(false);
+  const fgLoading = playPending || dragPending;
 
   const pack = packOf(sample);
-  const packCover = pack
-    ? pack.files.find(x => x.asset_file_type_slug == "cover_image")?.url
-    : "img/missing-cover.png";
+  const packCover = pack?.files.find(x => x.asset_file_type_slug == "cover_image")?.url || "img/missing-cover.png";
 
   const waveformUrl = sample.files.find(x => x.asset_file_type_slug == "waveform")?.url;
 
   const decodedSample = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const playClaim = useRef<PlaybackClaim | null>(null);
+  const playAttempt = useRef(0);
+  const dragAttempt = useRef(0);
+  const pendingExport = useRef<Promise<void> | null>(null);
+
+  // The shared audio element shouldn't keep playing a sample whose row is gone.
+  useEffect(() => () => { playClaim.current?.stop(); }, []);
 
   // Warming the cache on hover makes the first play start immediately.
   function prefetch() {
@@ -78,23 +126,48 @@ function SampleListEntryView(
   }
 
   async function startPreview(startAt = 0) {
-    setFgLoading(true);
+    playClaim.current?.stop();
+    const attempt = ++playAttempt.current;
+    const claim = playClaim.current = player.claim(() => player.pause());
+    setPlayPending(true);
+
     try {
       const bytes = await ensureAudioDecoded();
+      if (!claim.active) return false;
+
       await player.play(trackOf(sample, pack), new Blob([bytes], { type: "audio/mpeg" }), startAt);
       return true;
-    } catch (err) {
-      console.error("failed to load sample preview:", err);
+    } catch (error) {
+      console.error("failed to load sample preview:", error);
+      if (claim.active) {
+        claim.release();
+        playClaim.current = null;
+        toast.danger("Couldn't play this sample", { description: "Please try again." });
+      }
       return false;
     } finally {
-      setFgLoading(false);
+      if (attempt === playAttempt.current) setPlayPending(false);
     }
   }
 
-  async function handlePlayClick() {
+  function handlePlayClick() {
     if (!IN_TAURI) return;
-    if (isCurrent) player.toggle();
-    else await startPreview();
+    if (isCurrent) {
+      player.toggle();
+      return;
+    }
+    if (playPending) {
+      cancelPendingPlayback();
+      return;
+    }
+    void startPreview();
+  }
+
+  function cancelPendingPlayback() {
+    playClaim.current?.stop();
+    playClaim.current = null;
+    playAttempt.current++;
+    setPlayPending(false);
   }
 
   async function handleSeek(target: number) {
@@ -133,22 +206,52 @@ function SampleListEntryView(
     return decodedSample.current;
   }
 
-  async function handleDrag(ev: React.MouseEvent<HTMLDivElement, MouseEvent>) {
-    if (!IN_TAURI) return;
-    // Verify that the parent of the element that we began the dragging from
-    // is not explicitly marked as non-draggable (as it may be clicked etc.)
-    const dragOrigin = document.elementFromPoint(ev.clientX, ev.clientY)?.parentElement;
-    if (dragOrigin != null && dragOrigin.dataset.draggable === "false") {
+  /** Keeps the list from scrolling towards the mouse while a press is held, e.g. while dragging. */
+  function preventAutoscroll(ev: React.MouseEvent) {
+    // Controls can't be dragged, and have to be able to receive focus.
+    if (ev.button !== 0 || (ev.target as Element).closest("button, [tabindex]") != null)
       return;
-    }
 
-    const { sampleDir, placeholders, trimDelay } = cfg();
+    ev.preventDefault();
+
+    // The above also keeps whatever is focused (e.g. the search field) focused.
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  }
+
+  /** Hands the drag of the given file over to the OS, unless the mouse was already released. */
+  function beginDrag(path: string, mouse: MouseTracker) {
+    if (mouse.heldFor() != null) return false;
+
+    startDrag({ item: [path], icon: DRAG_PREVIEW_ICON });
+    return true;
+  }
+
+  async function exportSample(
+    sampleDir: string,
+    relativePath: string,
+    bytes: Uint8Array<ArrayBuffer>,
+    trimDelay: boolean,
+  ) {
+    const { wav: wavBuffer } = await decodeToWav(bytes, sample.duration, {
+      trimMode: trimDelay ? "safe" : "off",
+      loop: sample.asset_category_slug === "loop",
+      metadata: sampleWavMetadata(sample, pack),
+      bitDepth: cfg().exportBitDepth,
+    });
+    await writeSampleFile(sampleDir, relativePath, wavBuffer, { atomic: true });
+  }
+
+  /** Makes sure the sample exists as a WAV in the sample folder, then drags it. */
+  async function prepareAndDrag(mouse: MouseTracker) {
+    const { sampleDir, trimDelay } = cfg();
 
     if (!await checkDirExists(sampleDir)) {
       toast.danger("Sample folder not found", {
         description: "Choose an existing sample folder in the settings to drag samples into your DAW."
       });
-      return;
+      return null;
     }
 
     // Windows' shell can't drag files past MAX_PATH - the drag plugin crashes
@@ -158,49 +261,56 @@ function SampleListEntryView(
       toast.danger("Can't drag this sample", {
         description: "The path to your sample folder is too long for Windows. Choose a shorter one in the settings."
       });
-      return;
+      return null;
     }
 
-    const dragParams = { item: [target.fullPath], icon: DRAG_PREVIEW_ICON };
+    if (pendingExport.current == null && await checkFileExists(sampleDir, target.relativePath)) {
+      return beginDrag(target.fullPath, mouse);
+    }
 
-    setFgLoading(true);
+    const bytes = await ensureAudioDecoded();
+    pendingExport.current ??= exportSample(sampleDir, target.relativePath, bytes, trimDelay)
+      .finally(() => { pendingExport.current = null; });
+
+    await pendingExport.current;
+    return beginDrag(target.fullPath, mouse);
+  }
+
+  async function handleDrag(ev: React.MouseEvent<HTMLDivElement, MouseEvent>) {
+    if (!IN_TAURI || ev.button !== 0) return;
+    if ((ev.target as Element).closest('[data-draggable="false"]') != null) return;
+
+    // Preparing a sample takes a while, and the OS only starts a drag while the
+    // mouse button is still held down by the time it's ready.
+    const mouse = trackMouse(ev.clientX, ev.clientY);
+    const attempt = ++dragAttempt.current;
+    setDragPending(true);
+
     try {
-      const bytes = await ensureAudioDecoded();
+      const started = await prepareAndDrag(mouse);
 
-      if (await checkFileExists(sampleDir, target.relativePath)) {
-        startDrag(dragParams);
-        return;
+      // Let the user know a prepared sample is ready, unless they merely clicked.
+      if (started === false && mouse.moved() && attempt === dragAttempt.current) {
+        toast("Sample ready", { description: "It has finished downloading. Drag it again to use it." });
       }
-
-      // A placeholder lets the drag start before the WAV has been written.
-      if (placeholders) {
-        await createPlaceholder(sampleDir, target.relativePath);
-        startDrag(dragParams);
-      }
-
-      const { wav: wavBuffer } = await decodeToWav(bytes, sample.duration, {
-        trimMode: trimDelay ? "safe" : "off",
-        loop: sample.asset_category_slug === "loop",
-        metadata: sampleWavMetadata(sample, pack),
-        bitDepth: cfg().exportBitDepth,
-      });
-      await writeSampleFile(sampleDir, target.relativePath, wavBuffer);
-
-      if (!placeholders) startDrag(dragParams);
     } catch (err) {
       console.error("failed to prepare sample for dragging:", err);
+      if (attempt === dragAttempt.current) {
+        toast.danger("Couldn't prepare this sample", { description: errorMessage(err) });
+      }
     } finally {
-      setFgLoading(false);
+      if (attempt === dragAttempt.current) setDragPending(false);
+      mouse.stop();
     }
   }
 
   const packCoverImage = (
-    <img src={packCover} alt={pack.name} width={36} height={36} loading="lazy" decoding="async"
+    <img src={packCover} alt={pack?.name ?? ""} width={36} height={36} loading="lazy" decoding="async"
       className="rounded-sm object-cover" draggable={false} />
   );
 
   return (
-    <div onMouseOver={prefetch}
+    <div onMouseOver={prefetch} onMouseDown={preventAutoscroll}
       className={`group flex w-full px-3 py-2 gap-6 rounded-2xl transition-colors
                     items-center hover:bg-surface-secondary cursor-grab select-none`}
     >
@@ -218,7 +328,7 @@ function SampleListEntryView(
 
       { /* pack cover + play/stop control */}
       <div className="flex items-center gap-3 shrink-0">
-        {onPackClick == null
+        {onPackClick == null || pack == null
           ? packCoverImage
           : <Tooltip>
               <TooltipTrigger>
@@ -243,7 +353,7 @@ function SampleListEntryView(
         <button
           type="button"
           onClick={handlePlayClick}
-          aria-label={playing ? "Pause sample" : "Play sample"}
+          aria-label={playing ? "Pause sample" : playPending ? "Cancel playback" : "Play sample"}
           data-draggable="false"
           className={`flex items-center justify-center w-8 h-8 rounded-full shrink-0
                       cursor-pointer transition-colors hover:bg-surface-tertiary

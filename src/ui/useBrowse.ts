@@ -5,7 +5,7 @@ import { sourceInfo } from "../catalogue/sources";
 import { CatalogueSourceId, DEFAULT_SOURCE } from "../catalogue/types";
 import { errorMessage } from "../errors";
 import { IN_TAURI } from "../native";
-import { SpliceSample, SpliceSamplePack } from "../splice/api";
+import { SpliceSample, SpliceSamplePack, createRandomSeed } from "../splice/api";
 import { SpliceTag } from "../splice/entities";
 import { loadSampleAudio } from "../splice/sampleAudio";
 import { NavigationHistory } from "./history";
@@ -23,7 +23,6 @@ import { useSampleSelection } from "./useSampleSelection";
 import { useSavedSearches } from "./useSavedSearches";
 
 const SEARCH_DEBOUNCE_MS = 250;
-const RANDOM_SEED_LIMIT = 10_000_000_000;
 
 type PackSearchState = BrowseFilterState & {
   page: number;
@@ -378,11 +377,17 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
   async function playSample(sample: SpliceSample) {
     if (!IN_TAURI) return;
 
+    const claim = player.claim(() => player.pause());
     try {
       const bytes = await loadSampleAudio(sample);
+      if (!claim.active) return;
+
       await player.play(trackOf(sample, packOf(sample)), new Blob([bytes], { type: "audio/mpeg" }));
     } catch (error) {
-      toast.danger("Could not play that sample", { description: errorMessage(error) });
+      if (claim.active) {
+        claim.release();
+        toast.danger("Could not play that sample", { description: errorMessage(error) });
+      }
     }
   }
 
@@ -409,7 +414,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
     restoredPage.current = null;
 
     if (resetPage && !restoring) {
-      randomSeed.current = Math.floor(Math.random() * RANDOM_SEED_LIMIT).toString();
+      randomSeed.current = createRandomSeed();
     }
     if (resetPage && !restoringHistory.current) {
       scrollAfterLoad.current = { kind: "top" };

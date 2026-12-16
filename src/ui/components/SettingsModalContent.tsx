@@ -54,10 +54,10 @@ function SwitchSetting({ title, description, checked, onChange, label }: {
 
 export default function SettingsModalContent({ onClose }: { onClose: () => void }) {
   const sampleDir = useCfgSyncedState("sampleDir");
-  const placeholders = useCfgSyncedState("placeholders");
   const trimDelay = useCfgSyncedState("trimDelay");
   const exportBitDepth = useCfgSyncedState("exportBitDepth");
   const labelDownloads = useCfgSyncedState("labelDownloads");
+  const boostPreviews = useCfgSyncedState("boostPreviews");
   const darkMode = useCfgSyncedState("darkMode");
   const checkUpdates = useCfgSyncedState("checkUpdates");
 
@@ -117,14 +117,6 @@ export default function SettingsModalContent({ onClose }: { onClose: () => void 
           </SettingRow>
 
           <SwitchSetting
-            title="Placeholder files"
-            description="Drag samples into your DAW before they finish downloading. Some DAWs may not like this."
-            checked={cfg().placeholders}
-            onChange={x => mutateCfgSync(x, placeholders)}
-            label="Enable placeholder files"
-          />
-
-          <SwitchSetting
             title="Trim MP3 delay"
             description="Remove the silence and pre-ringing that MP3 encoding adds to the start of samples. The trim is skipped automatically when a preview already carries gapless metadata."
             checked={cfg().trimDelay}
@@ -146,6 +138,14 @@ export default function SettingsModalContent({ onClose }: { onClose: () => void 
             checked={cfg().labelDownloads}
             onChange={x => mutateCfgSync(x, labelDownloads)}
             label="Label downloaded loops"
+          />
+
+          <SwitchSetting
+            title="Boost quiet previews"
+            description="Raise very quiet samples during preview playback, up to about +18 dB without clipping."
+            checked={cfg().boostPreviews}
+            onChange={x => mutateCfgSync(x, boostPreviews)}
+            label="Boost quiet previews"
           />
 
           <SwitchSetting

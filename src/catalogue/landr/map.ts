@@ -1,5 +1,5 @@
 import type { MusicKey, SpliceTag } from "../../splice/entities";
-import type { CatalogueSample, SearchPage } from "../types";
+import type { CataloguePack, CatalogueSample, SearchPage } from "../types";
 
 type TaxonomyName = "Genre" | "Instrument" | "Functional Attribute";
 type Taxonomy = { uuid: string; name: TaxonomyName };
@@ -13,6 +13,8 @@ export type LandrPack = {
   artworkUrl: string;
   artist: { name: string } | null;
   label: { name: string } | null;
+  genres?: { code: string }[] | null;
+  __typename?: string;
 };
 
 export type LandrSample = {
@@ -29,6 +31,7 @@ export type LandrSample = {
 };
 
 export type LandrPage = { data: LandrSample[]; meta: { totalRecords: number } };
+export type LandrPacksPage = { data: LandrPack[]; meta: { totalRecords: number } };
 
 /** LANDR only labels some codes itself, so the rest are title-cased. */
 const LABELS: Record<string, string> = {
@@ -115,16 +118,34 @@ function mapLandrSample(sample: LandrSample): CatalogueSample {
   };
 }
 
-function mapLandrPack(pack: LandrPack) {
+function mapLandrPack(pack: LandrPack): CataloguePack {
   const provider = pack.label?.name ?? pack.artist?.name;
 
   return {
+    source: "landr",
     uuid: pack.guid,
     name: pack.name,
     permalink_base_url: `https://samples.landr.com/packs/${pack.slug}`,
-    main_genre: null,
+    main_genre: pack.genres?.[0] ? labelOf(pack.genres[0].code) : null,
     provider: provider ? { name: provider } : null,
     files: [{ path: "", asset_file_type_slug: "cover_image" as const, url: pack.artworkUrl }],
+  };
+}
+
+/** Maps LANDR packs for the packs view. Repacks are curated sample mixes, not browsable packs. */
+export function mapLandrPackPage(page: LandrPacksPage, pageNumber: number, pageSize: number): SearchPage {
+  const packs = page.data
+    .filter(pack => pack.__typename !== "Repack")
+    .map(mapLandrPack);
+
+  return {
+    items: packs,
+    tag_summary: [],
+    response_metadata: { records: page.meta.totalRecords },
+    pagination_metadata: {
+      currentPage: pageNumber,
+      totalPages: Math.max(1, Math.ceil(page.meta.totalRecords / pageSize)),
+    },
   };
 }
 

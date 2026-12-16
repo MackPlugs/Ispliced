@@ -2,11 +2,13 @@ import { useRef, useState } from "react";
 import { toast } from "@heroui/react";
 import { join } from "@tauri-apps/api/path";
 
+import { landrPackSamples } from "../catalogue/landr/search";
+import type { CataloguePack } from "../catalogue/types";
 import { cfg } from "../config";
 import { errorMessage } from "../errors";
 import { IN_TAURI, LabelProposal, applyLoopLabels, checkDirExists, planLoopLabels } from "../native";
 import { SpliceSample, SpliceSamplePack } from "../splice/api";
-import { downloadPack as downloadPackFiles } from "../splice/downloadPack";
+import { downloadPack as downloadPackFiles, fetchSplicePackPage } from "../splice/downloadPack";
 import { downloadSamples } from "../splice/downloadSamples";
 import { savePackSample } from "../splice/saveSample";
 import { safePart } from "../splice/samplePath";
@@ -26,7 +28,7 @@ export function useDownloads({ onMissingFolder }: { onMissingFolder: () => void 
   const packBusy = useRef(false);
   const batchBusy = useRef(false);
 
-  async function downloadPack(pack: SpliceSamplePack) {
+  async function downloadPack(pack: CataloguePack) {
     if (packBusy.current) return;
     packBusy.current = true;
     setDownloadingPackId(pack.uuid);
@@ -44,7 +46,13 @@ export function useDownloads({ onMissingFolder }: { onMissingFolder: () => void 
       }
 
       setNotice({ status: "accent", title: "Downloading sample pack", description: pack.name });
-      const result = await downloadPackFiles(pack, spliceSearch,
+      const fetchPage = pack.source === "landr"
+        ? async (page: number) => {
+            const data = await landrPackSamples(pack.uuid, page);
+            return { items: data.items as SpliceSample[], totalPages: data.pagination_metadata.totalPages };
+          }
+        : fetchSplicePackPage(pack, spliceSearch);
+      const result = await downloadPackFiles(pack, fetchPage,
         (sample, relativePath) => savePackSample(sample, relativePath, sampleDir, trimDelay),
         progress => setNotice({
           status: "accent",

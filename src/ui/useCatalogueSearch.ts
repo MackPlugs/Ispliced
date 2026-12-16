@@ -1,5 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { searchLandrPacks } from "../catalogue/landr/packs";
+import { landrQuery } from "../catalogue/landr/query";
 import { searchLandr } from "../catalogue/landr/search";
 import type { CatalogueSourceId } from "../catalogue/types";
 import { errorMessage } from "../errors";
@@ -29,6 +31,14 @@ export function useCatalogueSearch(filters: CatalogueFilters, source: CatalogueS
   const pendingRequests = useRef(new Map<string, Promise<string>>());
   const facetsCache = useRef<SearchPage | null>(null);
   const matchingPacksCache = useRef<PackSearchCache>(new Map());
+  const landrPackPages = useRef(new Map<string, Map<number, SearchPage>>());
+
+  // Facets belong to one catalogue; drop them when the active source changes.
+  useEffect(() => {
+    setKnownTags([]);
+    setKnownInstruments([]);
+    setKnownGenres([]);
+  }, [source]);
 
   function invalidate() {
     sequence.current++;
@@ -93,6 +103,51 @@ export function useCatalogueSearch(filters: CatalogueFilters, source: CatalogueS
     return facetsCache.current;
   }
 
+  /**
+   * LANDR pack searches: unfiltered results are ordinary numbered pages, while
+   * filtered results grow with each "Load more packs", like Splice's discovery.
+   */
+  async function loadLandrPacks(query: string, page: number, randomSeed: string, isCurrent: () => boolean) {
+    if (!filters.filtersActive) {
+      const data = await searchLandrPacks(filters, query, page, randomSeed);
+      return isCurrent() ? data : null;
+    }
+
+    const key = landrQuery(filters, query, randomSeed);
+    let pages = landrPackPages.current.get(key);
+    if (pages == null) {
+      pages = new Map();
+      landrPackPages.current.set(key, pages);
+      if (landrPackPages.current.size > 12) {
+        landrPackPages.current.delete(landrPackPages.current.keys().next().value!);
+      }
+    }
+
+    let latest: SearchPage | undefined;
+    for (let current = 1; current <= page; current++) {
+      if (!isCurrent()) return null;
+      let chunk = pages.get(current);
+      if (chunk == null) {
+        chunk = await searchLandrPacks(filters, query, current, randomSeed);
+        if (!isCurrent()) return null;
+        pages.set(current, chunk);
+      }
+      latest = chunk;
+    }
+    if (latest == null) return null;
+
+    const seen = new Set<string>();
+    const items: SearchPage["items"] = [];
+    for (let current = 1; current <= page; current++) {
+      for (const item of pages.get(current)?.items ?? []) {
+        if (seen.has(item.uuid)) continue;
+        seen.add(item.uuid);
+        items.push(item);
+      }
+    }
+    return { ...latest, items };
+  }
+
   function applyPage(data: SearchPage) {
     setTotalPages(data.pagination_metadata.totalPages);
     if (filters.view === "packs") setPacks(data.items as SpliceSamplePack[]);
@@ -122,13 +177,18 @@ export function useCatalogueSearch(filters: CatalogueFilters, source: CatalogueS
     try {
       const data = source === "splice"
         ? await loadSplicePage(buildSearchPayload(filters, query, page, randomSeed), isCurrent)
-        : await searchLandr(filters, query, page, randomSeed);
+        : filters.view === "packs"
+          ? await loadLandrPacks(query, page, randomSeed, isCurrent)
+          : await searchLandr(filters, query, page, randomSeed);
       if (data == null || !isCurrent()) return false;
       applyPage(data);
 
-      const facets = source === "splice" ? await facetsFor(data, isCurrent) : data;
-      if (facets == null || !isCurrent()) return false;
-      applyFacets(facets);
+      // LANDR pack pages carry no classifiers; keep the facets gathered from samples.
+      if (!(source === "landr" && filters.view === "packs")) {
+        const facets = source === "splice" ? await facetsFor(data, isCurrent) : data;
+        if (facets == null || !isCurrent()) return false;
+        applyFacets(facets);
+      }
       return true;
     } catch (err) {
       if (isCurrent()) setError(errorMessage(err));

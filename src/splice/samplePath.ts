@@ -60,10 +60,11 @@ function categoryFolder(sample: SpliceSample) {
 }
 
 /** Where a sample is exported, relative to the sample folder. */
-export function samplePath(pack: SpliceSamplePack, sample: SpliceSample, layout: SamplePathLayout = "classified") {
+export function samplePath(pack: SpliceSamplePack | undefined, sample: SpliceSample, layout: SamplePathLayout = "classified") {
+  const packFolder = safePart(pack?.name || "Samples");
   const folders = layout === "classified"
-    ? [safePart(pack.name), instrumentFolder(sample), categoryFolder(sample)]
-    : [safePart(pack.name)];
+    ? [packFolder, instrumentFolder(sample), categoryFolder(sample)]
+    : [packFolder];
 
   return [...folders, sampleFileName(sample)].join("/");
 }

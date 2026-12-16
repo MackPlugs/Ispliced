@@ -1,10 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "splice-helper",
-  "description": "Lets the hidden splice.com helper webview relay GraphQL search requests to and from the main window over events. Scoped to Splice origins and event permissions only.",
+  "description": "Lets the hidden splice GraphQL helper webview relay search requests to and from the main window over events. Scoped to the API origin and event permissions only.",
   "windows": ["splice-helper"],
   "remote": {
-    "urls": ["https://splice.com/*", "https://*.splice.com/*"]
+    "urls": ["https://surfaces-graphql.splice.com/*"]
   },
   "permissions": [
     "core:event:allow-emit",

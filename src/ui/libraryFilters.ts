@@ -1,8 +1,10 @@
 import type { LibraryEntry } from "../native";
 import { filterEntries } from "./librarySearch";
 
+export type LibraryEntryWithUsage = LibraryEntry & { lastUsed?: number | null };
+
 export type LibrarySortColumn =
-  | "name" | "pack" | "instrument" | "kind" | "key" | "bpm" | "durationMs" | "modified";
+  | "name" | "pack" | "instrument" | "kind" | "key" | "bpm" | "durationMs" | "modified" | "lastUsed";
 
 export type SortDirection = "asc" | "desc";
 
@@ -11,10 +13,13 @@ export type LibrarySort = {
   direction: SortDirection;
 };
 
+export type LibraryUsageFilter = "any" | "used" | "never";
+
 export type LibraryFilters = {
   query: string;
   favoritesOnly: boolean;
   duplicatesOnly: boolean;
+  usage: LibraryUsageFilter;
   instruments: string[];
   kinds: LibraryEntry["kind"][];
   keys: string[];
@@ -26,6 +31,7 @@ export const EMPTY_LIBRARY_FILTERS: LibraryFilters = {
   query: "",
   favoritesOnly: false,
   duplicatesOnly: false,
+  usage: "any",
   instruments: [],
   kinds: [],
   keys: [],
@@ -37,20 +43,26 @@ export const DEFAULT_LIBRARY_SORT: LibrarySort = { column: "name", direction: "a
 
 /**
  * Filters the index. Values inside one facet are ORed and facets are ANDed, so
- * "drums or bass, in C minor, at 120 BPM" reads the way a user expects.
+ * "drums or bass, in C minor, at 120 BPM" reads the way the user expects.
  */
-export function filterLibrary(
-  entries: LibraryEntry[],
+export function filterLibrary<T extends LibraryEntryWithUsage>(
+  entries: T[],
   filters: LibraryFilters,
   duplicates: Map<string, number>,
-): LibraryEntry[] {
+): T[] {
   return filterEntries(entries, filters.query, filters.favoritesOnly).filter(entry => {
     if (filters.duplicatesOnly && !isDuplicate(entry, duplicates)) return false;
+    if (!matchesUsage(entry, filters.usage)) return false;
     if (filters.instruments.length && !filters.instruments.includes(entry.instrument)) return false;
     if (filters.kinds.length && !filters.kinds.includes(entry.kind)) return false;
     if (filters.keys.length && (entry.key == null || !filters.keys.includes(entry.key))) return false;
     return inBpmRange(entry.bpm, filters.bpmMin, filters.bpmMax);
   });
+}
+
+function matchesUsage(entry: LibraryEntryWithUsage, usage: LibraryUsageFilter) {
+  if (usage === "any") return true;
+  return usage === "used" ? entry.lastUsed != null : entry.lastUsed == null;
 }
 
 function isDuplicate(entry: LibraryEntry, duplicates: Map<string, number>) {
@@ -65,7 +77,7 @@ function inBpmRange(bpm: number | null, min: number | null, max: number | null) 
 }
 
 /** Sorts a copy; missing values stay last in both directions. */
-export function sortLibrary(entries: LibraryEntry[], sort: LibrarySort): LibraryEntry[] {
+export function sortLibrary<T extends LibraryEntryWithUsage>(entries: T[], sort: LibrarySort): T[] {
   const factor = sort.direction === "asc" ? 1 : -1;
 
   return [...entries].sort((left, right) => {
@@ -80,17 +92,18 @@ export function sortLibrary(entries: LibraryEntry[], sort: LibrarySort): Library
 
     const order = typeof a === "number" && typeof b === "number"
       ? a - b
-      : String(a).localeCompare(String(b), undefined, { sensitivity: "base" });
+      : String(a).localeCompare(String(b), undefined, { sensitivity: "base", numeric: true });
     return order * factor;
   });
 }
 
-function sortValue(entry: LibraryEntry, column: LibrarySortColumn): string | number | null {
+function sortValue(entry: LibraryEntryWithUsage, column: LibrarySortColumn): string | number | null {
   switch (column) {
     case "key": return entry.key == null ? null : keyOrder(entry.key);
     case "bpm": return entry.bpm;
     case "durationMs": return entry.durationMs;
     case "modified": return entry.modified;
+    case "lastUsed": return entry.lastUsed ?? null;
     case "kind": return entry.kind;
     default: return entry[column];
   }

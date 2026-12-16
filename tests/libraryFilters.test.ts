@@ -75,6 +75,39 @@ describe("library sorting", () => {
     expect(sorted.at(-1)?.key).toBeNull();
     expect(sorted[0].key).toBe("Cmaj");
   });
+
+  it("sorts names naturally", () => {
+    const rows = [entry({ name: "Kick 10.wav" }), entry({ name: "Kick 2.wav" })];
+    const sorted = sortLibrary(rows, { column: "name", direction: "asc" });
+    expect(sorted.map(row => row.name)).toEqual(["Kick 2.wav", "Kick 10.wav"]);
+  });
+
+  it("sorts by last used with never-used files last", () => {
+    const rows = [
+      { ...entry({ name: "old.wav" }), lastUsed: 100 },
+      { ...entry({ name: "never.wav" }), lastUsed: null },
+      { ...entry({ name: "new.wav" }), lastUsed: 300 },
+    ];
+    expect(sortLibrary(rows, { column: "lastUsed", direction: "desc" }).map(row => row.name))
+      .toEqual(["new.wav", "old.wav", "never.wav"]);
+    expect(sortLibrary(rows, { column: "lastUsed", direction: "asc" }).map(row => row.name))
+      .toEqual(["old.wav", "new.wav", "never.wav"]);
+  });
+});
+
+describe("library usage filter", () => {
+  const rows = [
+    { ...entry({ name: "used.wav" }), lastUsed: 100 },
+    { ...entry({ name: "never.wav" }), lastUsed: null },
+  ];
+
+  it("shows only used or only never-used files", () => {
+    expect(filterLibrary(rows, { ...EMPTY_LIBRARY_FILTERS, usage: "used" }, new Map()).map(row => row.name))
+      .toEqual(["used.wav"]);
+    expect(filterLibrary(rows, { ...EMPTY_LIBRARY_FILTERS, usage: "never" }, new Map()).map(row => row.name))
+      .toEqual(["never.wav"]);
+    expect(filterLibrary(rows, { ...EMPTY_LIBRARY_FILTERS, usage: "any" }, new Map())).toHaveLength(2);
+  });
 });
 
 describe("key ordering", () => {

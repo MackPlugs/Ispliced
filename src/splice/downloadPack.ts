@@ -1,12 +1,22 @@
-import { createSearchRequest, SpliceSamplePack } from "./api";
+import { SpliceSample, SpliceSamplePack, createSearchRequest } from "./api";
 import { readSearchResponse } from "./packs";
 import { samplePath } from "./samplePath";
 import { ReportProgress, SaveResult, SaveSample, saveBatch } from "./saveBatch";
 
-/** Fetch every pack page without inheriting the browse filters. */
+export type PackSamplePage = { items: SpliceSample[]; totalPages: number };
+
+/** Fetches every pack page without inheriting the browse filters. */
+export function fetchSplicePackPage(pack: SpliceSamplePack, search: (body: string) => Promise<string>) {
+  return async (page: number): Promise<PackSamplePage> => {
+    const data = readSearchResponse<SpliceSample>(await search(JSON.stringify(packPageRequest(pack, page))));
+    return { items: data.items, totalPages: data.pagination_metadata.totalPages };
+  };
+}
+
+/** Fetches every page of a pack and saves each sample under the pack folder. */
 export async function downloadPack(
   pack: SpliceSamplePack,
-  search: (body: string) => Promise<string>,
+  fetchPage: (page: number) => Promise<PackSamplePage>,
   save: SaveSample,
   onProgress: ReportProgress,
 ): Promise<SaveResult> {
@@ -15,8 +25,8 @@ export async function downloadPack(
   const paths = new Set<string>();
 
   for (let page = 1, totalPages = 1; page <= totalPages; page++) {
-    const data = readSearchResponse(await search(JSON.stringify(packPageRequest(pack, page))));
-    totalPages = data.pagination_metadata.totalPages;
+    const data = await fetchPage(page);
+    totalPages = data.totalPages;
 
     const fresh = data.items.filter(sample => {
       if (seen.has(sample.uuid)) return false;

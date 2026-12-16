@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 use percent_encoding::percent_decode_str;
@@ -66,23 +66,23 @@ fn write_sample_file_bytes(
     buffer: &[u8],
     atomic: bool,
 ) -> Result<(), String> {
-    if !relative_path.ends_with(".wav") {
+    if !relative_path.to_ascii_lowercase().ends_with(".wav") {
         return Err("The relative path must end with .wav".into());
     }
 
     let full_path = prepare_target(base_dir, relative_path)?;
     if !atomic {
-        return fs::write(&full_path, buffer)
-            .map_err(|e| format!("Failed to write to {}: {e}", full_path.display()));
+        return write_new_file(&full_path, buffer);
     }
 
     let temporary = full_path.with_extension("wav.part");
-    fs::write(&temporary, buffer)
-        .map_err(|e| format!("Failed to write to {}: {e}", temporary.display()))?;
+    write_new_file(&temporary, buffer)?;
 
     if full_path.exists() {
-        fs::remove_file(&full_path)
-            .map_err(|e| format!("Failed to replace {}: {e}", full_path.display()))?;
+        if let Err(error) = fs::remove_file(&full_path) {
+            let _ = fs::remove_file(&temporary);
+            return Err(format!("Failed to replace {}: {error}", full_path.display()));
+        }
     }
 
     fs::rename(&temporary, &full_path).map_err(|error| {
@@ -91,23 +91,33 @@ fn write_sample_file_bytes(
     })
 }
 
+/// Writes a complete file, removing any partial result when the write fails.
+fn write_new_file(path: &Path, buffer: &[u8]) -> Result<(), String> {
+    match fs::write(path, buffer) {
+        Ok(()) => Ok(()),
+        Err(error) => {
+            let _ = fs::remove_file(path);
+            Err(format!("Failed to write to {}: {error}", path.display()))
+        }
+    }
+}
+
+/// A zero-length file is either a leftover from a failed download or a stale placeholder.
+fn file_exists_on_disk(base_dir: &str, relative_path: &str) -> bool {
+    let full_path = PathBuf::from(base_dir).join(relative_path);
+    fs::metadata(full_path)
+        .map(|meta| meta.is_file() && meta.len() > 0)
+        .unwrap_or(false)
+}
+
 #[tauri::command]
 pub async fn file_exists(base_dir: String, relative_path: String) -> Result<bool, String> {
-    Ok(PathBuf::from(base_dir).join(relative_path).exists())
+    Ok(file_exists_on_disk(&base_dir, &relative_path))
 }
 
 #[tauri::command]
 pub async fn dir_exists(path: String) -> Result<bool, String> {
     Ok(!path.trim().is_empty() && PathBuf::from(path).is_dir())
-}
-
-#[tauri::command]
-pub async fn create_placeholder_file(base_dir: String, relative_path: String) -> Result<(), String> {
-    let full_path = prepare_target(&base_dir, &relative_path)?;
-
-    File::create(&full_path)
-        .map(|_| ())
-        .map_err(|e| format!("Failed to create file {}: {e}", full_path.display()))
 }
 
 #[cfg(test)]
@@ -164,6 +174,41 @@ mod tests {
         assert!(write_sample_file_bytes(base, "../evil.wav", b"x", false).is_err());
         assert!(write_sample_file_bytes(base, "Pack/../../evil.wav", b"x", false).is_err());
         assert!(write_sample_file_bytes(base, "Pack/kick.mp3", b"x", false).is_err());
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn accepts_an_uppercase_wav_extension() {
+        let directory = temp_dir("uppercase");
+        let base = directory.to_str().unwrap();
+        write_sample_file_bytes(base, "Pack/KICK.WAV", b"audio", true).unwrap();
+        assert_eq!(fs::read(directory.join("Pack/KICK.WAV")).unwrap(), b"audio");
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn empty_files_do_not_count_as_saved_samples() {
+        let directory = temp_dir("empty");
+        let base = directory.to_str().unwrap();
+        fs::write(directory.join("empty.wav"), b"").unwrap();
+        fs::write(directory.join("full.wav"), b"audio").unwrap();
+
+        assert!(!file_exists_on_disk(base, "empty.wav"));
+        assert!(!file_exists_on_disk(base, "missing.wav"));
+        assert!(file_exists_on_disk(base, "full.wav"));
+        fs::remove_dir_all(directory).ok();
+    }
+
+    #[test]
+    fn failed_writes_leave_no_partial_file() {
+        let directory = temp_dir("fail");
+        let base = directory.to_str().unwrap();
+        // A directory where the file should go makes the write fail.
+        fs::create_dir_all(directory.join("Pack/kick.wav")).unwrap();
+
+        assert!(write_sample_file_bytes(base, "Pack/kick.wav", b"audio", false).is_err());
+        assert!(fs::metadata(directory.join("Pack/kick.wav")).unwrap().is_dir());
+        assert!(!directory.join("Pack/kick.wav.part").exists());
         fs::remove_dir_all(directory).ok();
     }
 }

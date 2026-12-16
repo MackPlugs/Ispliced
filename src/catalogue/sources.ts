@@ -10,7 +10,7 @@ export const SOURCES: CatalogueSource[] = [
   {
     id: "landr",
     label: "LANDR",
-    capabilities: { packs: false, excludeFilters: false },
+    capabilities: { packs: true, excludeFilters: false },
   },
 ];
 

@@ -61,17 +61,6 @@ export async function checkDirExists(path: string) {
   return invoke<boolean>("dir_exists", { path });
 }
 
-/**
- * Creates an empty placeholder file on the path retrieved by combining "baseDir" and "relativePath".
- */
-// /src-tauri/src/files.rs
-export async function createPlaceholder(baseDir: string, relativePath: string) {
-  await invoke("create_placeholder_file", {
-    baseDir,
-    relativePath
-  });
-}
-
 /** The key K10 detected in one loop. */
 export type DetectedKey = {
   tonic: number;

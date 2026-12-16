@@ -5,6 +5,7 @@ import {
   Tab, TabIndicator, TabList, TabPanel, Tabs, TextField
 } from "@heroui/react";
 import type { BpmFilter, BpmFilterType } from "../bpm";
+import { normalizeBpmRange } from "../bpm";
 
 export type { BpmFilter, BpmFilterType } from "../bpm";
 
@@ -46,10 +47,7 @@ export default function BpmSelection({
     if (tab == "exact") {
       onSave("exact", { bpm: exactBpm!.toString() });
     } else {
-      onSave("range", {
-        minBpm: minBpm ?? MIN_BPM,
-        maxBpm: maxBpm ?? MAX_BPM
-      });
+      onSave("range", normalizeBpmRange(minBpm, maxBpm));
     }
   }
 

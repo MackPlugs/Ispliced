@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { landrQuery } from "../src/catalogue/landr/query";
-import { LandrSample, mapLandrPage } from "../src/catalogue/landr/map";
+import { LandrPack, LandrSample, mapLandrPackPage, mapLandrPage } from "../src/catalogue/landr/map";
 import type { CatalogueFilters, CatalogueSample } from "../src/catalogue/types";
 
 const filters: CatalogueFilters = {
@@ -157,5 +157,59 @@ describe("LANDR catalogue mapping", () => {
     }, 1, 50);
 
     expect((page.items[0] as CatalogueSample).tags[0].label).toBe("J Dilla");
+  });
+});
+
+describe("LANDR pack catalogue mapping", () => {
+  function pack(overrides: Partial<LandrPack> = {}): LandrPack {
+    return {
+      __typename: "Pack",
+      guid: "p1",
+      name: "Soulcraft",
+      slug: "soulcraft",
+      artworkUrl: "https://assets.landr.com/artwork",
+      artist: null,
+      label: { name: "Wavetick" },
+      genres: [{ code: "rnb" }, { code: "soul" }],
+      ...overrides,
+    };
+  }
+
+  it("maps packs onto the shared pack shape", () => {
+    const page = mapLandrPackPage({ data: [pack()], meta: { totalRecords: 80 } }, 2, 48);
+    const item = page.items[0] as unknown as {
+      source: string; uuid: string; name: string; permalink_base_url: string;
+      main_genre: string; provider: { name: string }; files: { url: string }[];
+    };
+
+    expect(item.source).toBe("landr");
+    expect(item.uuid).toBe("p1");
+    expect(item.name).toBe("Soulcraft");
+    expect(item.permalink_base_url).toBe("https://samples.landr.com/packs/soulcraft");
+    expect(item.main_genre).toBe("RnB");
+    expect(item.provider).toEqual({ name: "Wavetick" });
+    expect(item.files[0].url).toBe("https://assets.landr.com/artwork");
+    expect(page.pagination_metadata).toEqual({ currentPage: 2, totalPages: 2 });
+    expect(page.tag_summary).toEqual([]);
+  });
+
+  it("skips repacks, which are not browsable packs", () => {
+    const page = mapLandrPackPage({
+      data: [pack(), pack({ __typename: "Repack", guid: "r1" }), pack({ guid: "p2" })],
+      meta: { totalRecords: 3 },
+    }, 1, 48);
+
+    expect(page.items.map(item => item.uuid)).toEqual(["p1", "p2"]);
+  });
+
+  it("falls back to the artist when a pack has no label", () => {
+    const page = mapLandrPackPage({
+      data: [pack({ label: null, artist: { name: "Soul Artist" }, genres: null })],
+      meta: { totalRecords: 1 },
+    }, 1, 48);
+    const item = page.items[0] as unknown as { provider: { name: string }; main_genre: string | null };
+
+    expect(item.provider).toEqual({ name: "Soul Artist" });
+    expect(item.main_genre).toBeNull();
   });
 });

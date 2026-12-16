@@ -1,13 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { cfg, mutateCfg } from "../config";
+import type { MusicKey } from "../splice/entities";
 import { DEFAULT_BPM, clampBpm, tempoRate } from "./tempo";
 import { getPlayerProgress, setPlayerProgress, subscribeToProgress } from "./playerClock";
 import { fractionOf, resumeFraction } from "./playbackPosition";
 import { getPlayerStatus, setPlayerStatus, subscribeToPlayerStatus } from "./playerStatus";
+import { PlaybackClaim, PlaybackController } from "./playback";
+import { semitoneShift } from "./pitch";
+import { createPitchShifter } from "./pitchShifterWorklet";
+import { previewGain } from "./previewGain";
 
 const DEFAULT_VOLUME = 0.8;
 const SETTINGS_SAVE_DELAY_MS = 300;
+const PEAK_CACHE_LIMIT = 32;
+const PITCH_PARAM = "semitones";
 
 export type PlayingTrack = {
   uuid: string;
@@ -15,16 +22,21 @@ export type PlayingTrack = {
   pack: string;
   durationMs: number;
   bpm: number | null;
+  key?: MusicKey | null;
 };
 
 type PlayerActions = {
   play: (track: PlayingTrack, audio: Blob, startAt?: number) => Promise<void>;
+  /** Claims playback before a preview is downloaded; only the latest claim may start playing. */
+  claim: (onStop: () => void) => PlaybackClaim;
   toggle: () => void;
   pause: () => void;
   seek: (fraction: number) => void;
   setVolume: (value: number) => void;
   setTempoLock: (enabled: boolean) => void;
   setTargetBpm: (bpm: number) => void;
+  setKeyLock: (enabled: boolean) => void;
+  setTargetKey: (key: MusicKey) => void;
   setLoop: (enabled: boolean) => void;
   swap: () => void;
 };
@@ -35,8 +47,16 @@ type PlayerContextValue = PlayerActions & {
   volume: number;
   tempoLock: boolean;
   targetBpm: number;
+  keyLock: boolean;
+  targetKey: MusicKey;
   loop: boolean;
   alternate: PlayingTrack | null;
+};
+
+type AudioGraph = {
+  context: AudioContext;
+  gain: GainNode;
+  pitch: AudioWorkletNode | null;
 };
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
@@ -101,11 +121,14 @@ function subscribeToNothing() {
 /** Owns the one preview audio element that the sample rows and the bottom bar share. */
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const [audio] = useState(() => new Audio());
+  const [playback] = useState(() => new PlaybackController());
   const [track, setTrack] = useState<PlayingTrack | null>(null);
   const [playing, setPlaying] = useState(false);
   const [volume, setVolume] = useState(() => clamp(cfg().volume ?? DEFAULT_VOLUME));
   const [tempoLock, setTempoLock] = useState(() => cfg().tempoLock);
   const [targetBpm, setTargetBpmState] = useState(() => clampBpm(cfg().targetBpm ?? DEFAULT_BPM));
+  const [keyLock, setKeyLockState] = useState(() => cfg().keyLock ?? false);
+  const [targetKey, setTargetKeyState] = useState<MusicKey>(() => cfg().targetKey ?? "C");
   const [loop, setLoop] = useState(false);
   const [alternate, setAlternate] = useState<PlayingTrack | null>(null);
 
@@ -113,16 +136,64 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const currentBlob = useRef<Blob | null>(null);
   const alternateTrack = useRef<{ track: PlayingTrack; blob: Blob; position: number } | null>(null);
   const savedVolume = useRef(volume);
-  const savedTempo = useRef({ tempoLock, targetBpm });
+  const savedSettings = useRef({ tempoLock, targetBpm, keyLock, targetKey });
   const actionsRef = useRef<PlayerActions | null>(null);
+  const volumeRef = useRef(volume);
+  volumeRef.current = volume;
+  const boostRef = useRef(1);
+  const graphRef = useRef<AudioGraph | null>(null);
+  const graphPromise = useRef<Promise<AudioGraph | null> | null>(null);
+  const peakCache = useRef(new Map<string, number>());
 
   useEffect(() => {
     setPlayerStatus(track?.uuid ?? null, playing);
   }, [track, playing]);
 
+  /** Routes the audio element through a gain (and optional pitch) node, once. */
+  const ensureGraph = useCallback(() => {
+    if (graphRef.current != null) return Promise.resolve(graphRef.current);
+    graphPromise.current ??= (async () => {
+      try {
+        const context = new AudioContext();
+        void context.resume().catch(error => console.error("could not start preview audio processing:", error));
+        const source = context.createMediaElementSource(audio);
+        const gain = context.createGain();
+        let pitch: AudioWorkletNode | null = null;
+        try {
+          pitch = await createPitchShifter(context);
+        } catch (error) {
+          console.error("could not start the pitch shifter:", error);
+        }
+        if (pitch != null) {
+          source.connect(pitch);
+          pitch.connect(gain);
+        } else {
+          source.connect(gain);
+        }
+        gain.connect(context.destination);
+        graphRef.current = { context, gain, pitch };
+        return graphRef.current;
+      } catch (error) {
+        console.error("could not set up preview audio gain:", error);
+        return null;
+      }
+    })();
+    return graphPromise.current;
+  }, [audio]);
+
+  const applyGain = useCallback((boost: number) => {
+    const graph = graphRef.current;
+    if (graph == null) {
+      audio.volume = volumeRef.current;
+      return;
+    }
+    audio.volume = 1;
+    graph.gain.gain.value = volumeRef.current * boost;
+  }, [audio]);
+
   useEffect(() => {
-    audio.volume = volume;
-  }, [audio, volume]);
+    applyGain(boostRef.current);
+  }, [volume, applyGain]);
 
   useEffect(() => {
     audio.loop = loop;
@@ -137,6 +208,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [audio, track, targetBpm, tempoLock]);
 
   useEffect(() => {
+    const parameter = graphRef.current?.pitch?.parameters.get(PITCH_PARAM);
+    if (parameter == null) return;
+    parameter.value = keyLock ? semitoneShift(track?.key ?? null, targetKey) : 0;
+  }, [track, keyLock, targetKey]);
+
+  useEffect(() => {
     if (volume === savedVolume.current) return;
 
     const timer = setTimeout(() => {
@@ -147,15 +224,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [volume]);
 
   useEffect(() => {
-    if (savedTempo.current.tempoLock === tempoLock && savedTempo.current.targetBpm === targetBpm) return;
+    const saved = savedSettings.current;
+    if (saved.tempoLock === tempoLock && saved.targetBpm === targetBpm
+      && saved.keyLock === keyLock && saved.targetKey === targetKey) return;
 
     const timer = setTimeout(() => {
-      savedTempo.current = { tempoLock, targetBpm };
-      void mutateCfg({ tempoLock, targetBpm })
-        .catch(error => console.error("could not save the tempo settings:", error));
+      savedSettings.current = { tempoLock, targetBpm, keyLock, targetKey };
+      void mutateCfg({ tempoLock, targetBpm, keyLock, targetKey })
+        .catch(error => console.error("could not save the player settings:", error));
     }, SETTINGS_SAVE_DELAY_MS);
     return () => clearTimeout(timer);
-  }, [tempoLock, targetBpm]);
+  }, [tempoLock, targetBpm, keyLock, targetKey]);
 
   useEffect(() => {
     const onEnded = () => {
@@ -190,6 +269,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => () => {
     if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
+    void graphRef.current?.context.close().catch(() => {});
+  }, []);
+
+  const boostFor = useCallback(async (uuid: string, blob: Blob) => {
+    if (!cfg().boostPreviews) return 1;
+
+    let peak = peakCache.current.get(uuid);
+    if (peak == null) {
+      const measured = await measurePeak(blob);
+      if (measured == null) return 1;
+      peak = measured;
+      peakCache.current.set(uuid, peak);
+      if (peakCache.current.size > PEAK_CACHE_LIMIT) {
+        peakCache.current.delete(peakCache.current.keys().next().value!);
+      }
+    }
+    return previewGain(peak, true);
   }, []);
 
   const currentFraction = useCallback(
@@ -199,6 +295,19 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   const start = useCallback(async (next: PlayingTrack, blob: Blob, startAt = 0) => {
     const position = resumeFraction(startAt);
+
+    const graph = await ensureGraph();
+    if (graph != null && graph.context.state === "suspended") {
+      await graph.context.resume().catch(error => console.error("could not resume preview audio processing:", error));
+    }
+    const parameter = graph?.pitch?.parameters.get(PITCH_PARAM);
+    if (parameter != null) {
+      parameter.value = keyLock ? semitoneShift(next.key ?? null, targetKey) : 0;
+    }
+
+    const boost = await boostFor(next.uuid, blob);
+    boostRef.current = boost;
+    applyGain(boost);
 
     if (objectUrl.current) URL.revokeObjectURL(objectUrl.current);
     objectUrl.current = URL.createObjectURL(blob);
@@ -215,7 +324,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       audio.currentTime = position * seconds;
     }
     setPlaying(true);
-  }, [audio, targetBpm, tempoLock]);
+  }, [audio, targetBpm, tempoLock, keyLock, targetKey, ensureGraph, boostFor, applyGain]);
 
   const play = useCallback(async (next: PlayingTrack, blob: Blob, startAt = 0) => {
     if (track && track.uuid !== next.uuid && currentBlob.current) {
@@ -263,21 +372,32 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [audio, track]);
 
   const setTargetBpm = useCallback((value: number) => setTargetBpmState(clampBpm(value)), []);
+  const setTargetKey = useCallback((key: MusicKey) => setTargetKeyState(key), []);
+
+  const claim = useCallback((onStop: () => void) => {
+    // A claim always starts from a click, so create audio nodes while there's a gesture.
+    void ensureGraph();
+    return playback.claim(onStop);
+  }, [playback, ensureGraph]);
 
   useEffect(() => {
     actionsRef.current = {
-      play, toggle, pause, seek, setVolume, setTempoLock, setTargetBpm, setLoop, swap,
+      play, claim, toggle, pause, seek, setVolume, setTempoLock, setTargetBpm,
+      setKeyLock: setKeyLockState, setTargetKey, setLoop, swap,
     };
-  }, [play, toggle, pause, seek, setVolume, setTempoLock, setTargetBpm, setLoop, swap]);
+  }, [play, claim, toggle, pause, seek, setVolume, setTempoLock, setTargetBpm, setTargetKey, swap]);
 
   const actions = useMemo<PlayerActions>(() => ({
     play: (next, audio, startAt) => actionsRef.current!.play(next, audio, startAt),
+    claim: onStop => actionsRef.current!.claim(onStop),
     toggle: () => actionsRef.current!.toggle(),
     pause: () => actionsRef.current!.pause(),
     seek: fraction => actionsRef.current!.seek(fraction),
     setVolume: value => actionsRef.current!.setVolume(value),
     setTempoLock: enabled => actionsRef.current!.setTempoLock(enabled),
     setTargetBpm: bpm => actionsRef.current!.setTargetBpm(bpm),
+    setKeyLock: enabled => actionsRef.current!.setKeyLock(enabled),
+    setTargetKey: key => actionsRef.current!.setTargetKey(key),
     setLoop: enabled => actionsRef.current!.setLoop(enabled),
     swap: () => actionsRef.current!.swap(),
   }), []);
@@ -285,9 +405,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const value = useMemo(() => ({
     track, playing, volume,
     tempoLock, targetBpm, setTempoLock, setTargetBpm,
+    keyLock, targetKey, setKeyLock: setKeyLockState, setTargetKey,
     loop, setLoop, alternate, swap,
-    play, toggle, pause, seek, setVolume,
-  }), [track, playing, volume, tempoLock, targetBpm, loop, alternate, play, toggle, pause, seek, swap, setTargetBpm]);
+    play, claim, toggle, pause, seek, setVolume,
+  }), [track, playing, volume, tempoLock, targetBpm, keyLock, targetKey, loop, alternate, play, claim, toggle, pause, seek, swap, setTargetBpm, setTargetKey]);
 
   return (
     <PlayerActionsContext.Provider value={actions}>
@@ -296,6 +417,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       </PlayerContext.Provider>
     </PlayerActionsContext.Provider>
   );
+}
+
+/** Measures the loudest sample of decoded audio, for the quiet-preview boost. */
+async function measurePeak(blob: Blob): Promise<number | null> {
+  try {
+    const context = new OfflineAudioContext(1, 1, 44100);
+    const buffer = await context.decodeAudioData(await blob.arrayBuffer());
+    let peak = 0;
+    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
+      const data = buffer.getChannelData(channel);
+      for (let i = 0; i < data.length; i++) {
+        const value = Math.abs(data[i]);
+        if (value > peak) peak = value;
+      }
+    }
+    return peak;
+  } catch (error) {
+    console.error("could not measure preview loudness:", error);
+    return null;
+  }
 }
 
 function clamp(value: number) {

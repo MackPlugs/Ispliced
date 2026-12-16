@@ -2,27 +2,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod files;
+mod helper;
 mod keydet;
 mod library;
 mod rhythm;
 mod updater;
 
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
-
-// Splice's GraphQL endpoint sits behind Cloudflare Bot Management, which rejects
-// any client whose TLS/HTTP2 fingerprint isn't a real browser (Tauri's built-in
-// HTTP client included). The only thing Cloudflare reliably accepts is an actual
-// browser, and a browser fetch also needs to run from an origin Splice's CORS
-// allows -- which is splice.com itself.
-//
-// So we spawn a hidden webview pointed at splice.com. Once it has passed
-// Cloudflare's browser check, it can `fetch()` the GraphQL endpoint same-site,
-// and it relays requests/responses to and from the main window over Tauri events.
-// See `capabilities/splice-helper.json` for the (event-only) permissions this
-// remote webview is granted, and `splice-helper.js` for the injected script.
-const SPLICE_HELPER_LABEL: &str = "splice-helper";
-const SPLICE_HELPER_URL: &str = "https://splice.com/sounds/search/samples";
-const SPLICE_HELPER_INIT: &str = include_str!("splice-helper.js");
+use tauri::Manager;
 
 fn main() {
     // WebKitGTK's DMA-BUF renderer fails on many Linux GPU setups (notably NVIDIA
@@ -54,23 +40,17 @@ fn main() {
             // writer can then safely access config.json through the fs plugin.
             std::fs::create_dir_all(app.path().app_config_dir()?)?;
 
-            let helper_url = SPLICE_HELPER_URL
-                .parse()
-                .map_err(|e| format!("invalid splice helper URL: {e}"))?;
-
-            WebviewWindowBuilder::new(app, SPLICE_HELPER_LABEL, WebviewUrl::External(helper_url))
-                .title("splice-helper")
-                .visible(false)
-                .skip_taskbar(true)
-                .initialization_script(SPLICE_HELPER_INIT)
-                .build()?;
+            // Splice's GraphQL endpoint sits behind Cloudflare Bot Management, which
+            // rejects non-browser clients. The hidden helper webview loads the API's
+            // own origin, fetches same-origin, and relays requests over Tauri events.
+            // See `helper.rs`, `capabilities/splice-helper.json` and `splice-helper.js`.
+            helper::create(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             files::write_sample_file,
             files::file_exists,
             files::dir_exists,
-            files::create_placeholder_file,
             keydet::plan_loop_labels,
             keydet::apply_loop_labels,
             keydet::analyze_local_loop,

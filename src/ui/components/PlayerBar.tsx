@@ -1,5 +1,7 @@
 import { Button, ToggleButton } from "@heroui/react";
-import { ArrowLeftRight, Metronome, Pause, Play, Repeat, SkipBack, SkipForward, Volume2 } from "lucide-react";
+import { ArrowLeftRight, Metronome, Music2, Pause, Play, Repeat, SkipBack, SkipForward, Volume2 } from "lucide-react";
+import type { MusicKey } from "../../splice/entities";
+import { MUSIC_KEYS } from "../pitch";
 import { usePlayer, usePlayerProgress } from "../player";
 import { MAX_BPM, MIN_BPM } from "../tempo";
 
@@ -14,7 +16,7 @@ export default function PlayerBar({ onPrevious, onNext, canPrevious = false, can
 
   if (player.track == null) return null;
 
-  const { track, playing, volume, tempoLock, targetBpm } = player;
+  const { track, playing, volume, tempoLock, targetBpm, keyLock, targetKey } = player;
 
   return (
     <div className="mt-2 flex items-center gap-4 rounded-2xl bg-surface px-4 py-2 shadow-md">
@@ -85,6 +87,29 @@ export default function PlayerBar({ onPrevious, onNext, canPrevious = false, can
             onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }}
             className="w-16 rounded-md bg-surface-tertiary px-2 py-1 text-sm tabular-nums"
           />}
+
+        <ToggleButton
+          size="sm"
+          isSelected={keyLock}
+          onChange={player.setKeyLock}
+          isDisabled={track.key == null}
+          aria-label={track.key == null
+            ? "Key lock (this sample has no key)"
+            : `Transpose preview to ${targetKey}`}
+        >
+          <Music2 className="size-4" />
+          Key
+        </ToggleButton>
+
+        {keyLock && track.key != null &&
+          <select
+            aria-label="Target key"
+            value={targetKey}
+            onChange={event => player.setTargetKey(event.target.value as MusicKey)}
+            className="rounded-md bg-surface-tertiary px-1.5 py-1 text-sm"
+          >
+            {MUSIC_KEYS.map(key => <option key={key} value={key}>{key}</option>)}
+          </select>}
 
         <ToggleButton
           size="sm"

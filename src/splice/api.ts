@@ -21,6 +21,11 @@ export function createSearchRequest(query: string): SpliceSearchRequest {
   }
 }
 
+/** Splice rejects random-sort seeds that aren't exactly 10 digits long. */
+export function createRandomSeed() {
+  return Math.floor(1_000_000_000 + Math.random() * 9_000_000_000).toString();
+}
+
 /**
  * Represents any GraphQL request to Splice.
  */

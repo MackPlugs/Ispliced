@@ -2,13 +2,13 @@ import { exists, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import { BaseDirectory, downloadDir } from "@tauri-apps/api/path";
 import { useState } from "react";
 import { IN_TAURI } from "./native";
+import type { MusicKey } from "./splice/entities";
 
 /**
  * Represents the user configuration file of Ispliced.
  */
 export interface IsplicedConfig {
   sampleDir: string;
-  placeholders: boolean;
 
   /** Whether to trim the MP3 encoder/decoder delay off the start of exported samples. */
   trimDelay: boolean;
@@ -27,6 +27,15 @@ export interface IsplicedConfig {
 
   /** The BPM previews are stretched to when tempo lock is on. */
   targetBpm: number;
+
+  /** Whether previews are transposed to `targetKey`. */
+  keyLock: boolean;
+
+  /** The key previews are transposed to when key lock is on. */
+  targetKey: MusicKey;
+
+  /** Whether very quiet previews are boosted while playing. */
+  boostPreviews: boolean;
 
   /** Whether the window stays above other applications. */
   alwaysOnTop: boolean;
@@ -47,13 +56,15 @@ function defaultCfg(): IsplicedConfig {
   return {
     sampleDir: "",
     darkMode: true,
-    placeholders: false,
     trimDelay: true,
     labelDownloads: false,
     exportBitDepth: 24,
     volume: 0.8,
     tempoLock: false,
     targetBpm: 120,
+    keyLock: false,
+    targetKey: "C",
+    boostPreviews: true,
     alwaysOnTop: false,
     checkUpdates: true,
     skippedUpdateVersion: "",
@@ -99,7 +110,10 @@ export async function loadConfig() {
     const raw = await readTextFile("config.json", {
       baseDir: BaseDirectory.AppConfig,
     });
-    globalCfg = { ...defaultCfg(), ...JSON.parse(raw) };
+    const saved = JSON.parse(raw);
+    // "placeholders" belonged to a feature that has since been removed.
+    delete saved.placeholders;
+    globalCfg = { ...defaultCfg(), ...saved };
   } catch (err) {
     // A missing, unreadable, or malformed config must never prevent the UI
     // from mounting. Keep the defaults and let setup or the next save repair it.

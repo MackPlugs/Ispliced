@@ -35,6 +35,8 @@ export default function ResultsPane({
   onChangePage: (page: number) => void;
   onLoadMore: () => void;
 }) {
+  const canScanMore = view === "packs" && filtersActive && currentPage < totalPages;
+
   if (searchError != null) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center px-8">
@@ -60,9 +62,13 @@ export default function ResultsPane({
     return (
       <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center px-8">
         <img className="w-12 select-none" src="img/blob-think.png" alt="" draggable={false} />
-        <p className="text-muted">{searchLoading ? "Searching…" : view === "packs" && filtersActive && currentPage < totalPages
-          ? "No matching packs yet. Load more packs to continue searching."
-          : "Couldn't find anything. Try changing your query and filters."}</p>
+        <p className="text-muted">
+          {searchLoading && !canScanMore ? "Searching…"
+            : canScanMore ? "No matching packs yet."
+              : "Couldn't find anything. Try changing your query and filters."}
+        </p>
+        {canScanMore && <ScanMore packs={packs.length} page={currentPage} totalPages={totalPages}
+          loading={searchLoading} onLoadMore={onLoadMore} />}
       </div>
     );
   }
@@ -124,12 +130,30 @@ export default function ResultsPane({
         }
       </div>
 
-      {view === "packs" && filtersActive && currentPage < totalPages &&
-        <div className="flex justify-center items-center gap-3 py-2">
-          <p className="text-sm text-muted">{packs.length} packs found so far</p>
-          <Button variant="outline" isDisabled={searchLoading} onClick={onLoadMore}>Load more packs</Button>
-        </div>}
+      {canScanMore &&
+        <ScanMore packs={packs.length} page={currentPage} totalPages={totalPages}
+          loading={searchLoading} onLoadMore={onLoadMore} />}
     </>
+  );
+}
+
+/** Progress and the trigger for scanning further sample pages of a filtered pack search. */
+function ScanMore({ packs, page, totalPages, loading, onLoadMore }: {
+  packs: number;
+  page: number;
+  totalPages: number;
+  loading: boolean;
+  onLoadMore: () => void;
+}) {
+  const progress = loading
+    ? `Scanning page ${Math.min(page, totalPages)} of ${totalPages}…`
+    : `${packs} ${packs === 1 ? "pack" : "packs"} found so far · scanned page ${page} of ${totalPages}`;
+
+  return (
+    <div className="flex flex-wrap justify-center items-center gap-3 py-2">
+      <p className="text-sm text-muted" aria-live="polite">{progress}</p>
+      <Button variant="outline" isDisabled={loading} onClick={onLoadMore}>Load more packs</Button>
+    </div>
   );
 }
 

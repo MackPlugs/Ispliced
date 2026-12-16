@@ -53,8 +53,9 @@ These additions were made after cloning the original repository:
   with pagination, then return to the pack search with its filters restored.
 - **Faster pack filtering:** return the first matching sample page without waiting
   for a catalogue-wide scan. **Load more packs** discovers additional packs on
-  demand and removes duplicates. Session caches reuse results, and duplicate
-  helper requests are consolidated.
+  demand and removes duplicates. Loading more reports page progress, keeps the
+  grid where you were, and brings newly found packs into view from the end of the
+  list. Session caches reuse results, and duplicate helper requests are consolidated.
 - **Back/forward arrows:** restore the previous view, search, filters, pagination
   and scroll position. History lasts for the current application session.
 - **24-bit WAV exports with 16-bit option:** individual sample drag-and-drop and
@@ -113,8 +114,11 @@ These additions were made after cloning the original repository:
 Use **Samples** to search individual sounds or **Sample packs** to browse pack
 artwork and search by pack name. Audio filters on the packs tab find packs
 containing matching samples. If more matching sample pages remain, choose
-**Load more packs** to continue discovering packs. A name search with audio
-filters may need more pages before the desired pack appears.
+**Load more packs** to continue discovering packs. It reports how many pages
+have been scanned and stays available while none of the scanned pages match
+yet; loading more keeps the pack grid where you were, and brings newly found
+packs into view when you had reached the end of the list. A name search with
+audio filters may need more pages before the desired pack appears.
 
 Tick a row's checkbox to select samples and use **Download** to save the whole
 selection; each row also has its own download button next to **play**. Press

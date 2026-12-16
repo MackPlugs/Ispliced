@@ -15,6 +15,7 @@ import { useStableCallback } from "./useStableCallback";
 import { neighbourIndex } from "./playlist";
 import { packOf, trackOf } from "./sampleTrack";
 import { SavedSearch } from "./savedSearch";
+import { isListAtEnd, revealGridCard } from "./scrollAnchor";
 import { BrowseFilterState, useBrowseFilters } from "./useBrowseFilters";
 import { useCatalogueSearch } from "./useCatalogueSearch";
 import { useDownloads } from "./useDownloads";
@@ -36,6 +37,12 @@ interface BrowseSnapshot extends PackSearchState {
   scrollTop: number;
   returnToPacks: PackSearchState | null;
 }
+
+/** What the result list should do with its scroll position once the next search lands. */
+type ScrollAfterLoad =
+  | { kind: "top" }
+  | { kind: "restore"; top: number }
+  | { kind: "append"; previousPacks: number; follow: boolean };
 
 export type BrowseController = ReturnType<typeof useBrowse>;
 
@@ -63,7 +70,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
   const navigation = useRef(new NavigationHistory<BrowseSnapshot>());
   const [, refreshNavigation] = useState(0);
   const restoringHistory = useRef(false);
-  const pendingScroll = useRef<number | null>(null);
+  const scrollAfterLoad = useRef<ScrollAfterLoad | null>(null);
   const resultContainer = useRef<HTMLDivElement | null>(null);
 
   const filterStateActive =
@@ -158,11 +165,20 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
   }
 
   function changePage(page: number) {
+    if (page === currentPage) return;
+
+    scrollAfterLoad.current = { kind: "top" };
     setCurrentPage(page);
     resultContainer.current?.scrollTo({ top: 0, left: 0, behavior: "smooth" });
   }
 
   function loadMore() {
+    const list = resultContainer.current;
+    scrollAfterLoad.current = {
+      kind: "append",
+      previousPacks: search.packs.length,
+      follow: list != null && isListAtEnd(list),
+    };
     setCurrentPage(page => page + 1);
   }
 
@@ -194,7 +210,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
 
   const packSearch = useRef<PackSearchState | null>(null);
 
-  function captureBrowseState(page = currentPage): BrowseSnapshot {
+  function captureBrowseState(page = currentPage, scrollTop = 0): BrowseSnapshot {
     return {
       ...filters.snapshot(),
       page,
@@ -202,9 +218,15 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
       view,
       source,
       packFilter,
-      scrollTop: 0,
+      scrollTop,
       returnToPacks: packSearch.current,
     };
+  }
+
+  /** The scroll offset a newly pushed history entry starts at. */
+  function historyScrollTop(resetPage: boolean) {
+    if (resetPage || scrollAfterLoad.current?.kind === "top") return 0;
+    return resultContainer.current?.scrollTop ?? 0;
   }
 
   function saveBrowseBeforeNavigation() {
@@ -240,7 +262,7 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
     player.pause();
     restoringHistory.current = true;
     restoredPage.current = savedState.page;
-    pendingScroll.current = savedState.scrollTop;
+    scrollAfterLoad.current = { kind: "restore", top: savedState.scrollTop };
     randomSeed.current = savedState.randomSeed;
     packSearch.current = savedState.returnToPacks;
     filters.restore(savedState);
@@ -389,6 +411,9 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
     if (resetPage && !restoring) {
       randomSeed.current = Math.floor(Math.random() * RANDOM_SEED_LIMIT).toString();
     }
+    if (resetPage && !restoringHistory.current) {
+      scrollAfterLoad.current = { kind: "top" };
+    }
 
     if (restoringHistory.current) {
       restoringHistory.current = false;
@@ -400,9 +425,8 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
           scrollTop: resultContainer.current?.scrollTop ?? previous.scrollTop,
         });
       }
-      const snapshot = captureBrowseState(page);
+      const snapshot = captureBrowseState(page, historyScrollTop(resetPage));
       if (navigation.current.push(JSON.stringify([criteria, page]), snapshot)) {
-        pendingScroll.current = 0;
         syncNavigation();
       }
     }
@@ -423,9 +447,19 @@ export function useBrowse({ onOpenSettings }: { onOpenSettings: () => void }) {
     filters.musicKey, filters.chordType, packFilter]);
 
   useLayoutEffect(() => {
-    if (!search.loading && pendingScroll.current !== null && resultContainer.current) {
-      resultContainer.current.scrollTop = pendingScroll.current;
-      pendingScroll.current = null;
+    if (search.loading) return;
+
+    const action = scrollAfterLoad.current;
+    if (action == null) return;
+    scrollAfterLoad.current = null;
+
+    const list = resultContainer.current;
+    if (action.kind === "restore") {
+      if (list != null) list.scrollTop = action.top;
+    } else if (action.kind === "top") {
+      if (list != null) list.scrollTop = 0;
+    } else if (list != null && action.follow) {
+      revealGridCard(list, action.previousPacks);
     }
   }, [search.results, search.packs, search.loading]);
 

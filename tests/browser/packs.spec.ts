@@ -151,6 +151,71 @@ test("navigation arrows remember pagination; filtered packs load later matches o
   await expect(page.getByRole("button", { name: /^Open pack / })).toHaveCount(2);
 });
 
+test("loading more packs stays at the list instead of jumping to the top", async ({ page }) => {
+  await page.setViewportSize({ width: 520, height: 640 });
+  await page.route("**/src/dev/mock.ts*", async route => {
+    const response = await route.fetch();
+    const body = await response.text();
+    await route.fulfill({ response, body: body.replace("const limit = variables.limit ?? 50;", "const limit = 1;") });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sample packs", exact: true }).click();
+  await page.getByRole("button", { name: / Type$/ }).click();
+  await page.getByRole("option", { name: "Loops", exact: true }).click();
+  const cards = page.getByRole("button", { name: /^Open pack / });
+  const list = page.getByLabel("Sample packs", { exact: true });
+  const scrollTop = () => list.evaluate(element => element.scrollTop);
+  await expect(cards).toHaveCount(1);
+
+  // A page loaded while the list is still at the top leaves the position alone.
+  await page.getByRole("button", { name: "Load more packs" }).click();
+  await expect(cards).toHaveCount(2);
+  expect(await scrollTop()).toBe(0);
+
+  // Reading to the end and loading the next page brings the appended pack into view.
+  await list.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  const beforeReveal = await scrollTop();
+  expect(beforeReveal).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Load more packs" }).click();
+  await expect(cards).toHaveCount(3);
+  await expect.poll(scrollTop).toBeGreaterThan(beforeReveal);
+
+  const appended = page.getByRole("button", { name: "Open pack Velvet Keys & Chords" });
+  const listBox = await list.boundingBox();
+  const cardBox = await appended.boundingBox();
+  expect(listBox).not.toBeNull();
+  expect(cardBox).not.toBeNull();
+  expect(cardBox!.y).toBeGreaterThanOrEqual(listBox!.y);
+  expect(cardBox!.y).toBeLessThan(listBox!.y + listBox!.height);
+
+  // A page that finds no new packs still leaves the reader where they were.
+  await list.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  const beforeEmptyPage = await scrollTop();
+  expect(beforeEmptyPage).toBeGreaterThan(0);
+  await page.getByRole("button", { name: "Load more packs" }).click();
+  await expect(page.getByText("3 packs found so far · scanned page 4 of 6")).toBeVisible();
+  expect(await scrollTop()).toBe(beforeEmptyPage);
+});
+
+test("an empty filtered pack search can load more packs", async ({ page }) => {
+  await page.route("**/src/dev/mock.ts*", async route => {
+    const response = await route.fetch();
+    const body = await response.text();
+    await route.fulfill({ response, body: body.replace("const limit = variables.limit ?? 50;", "const limit = 1;") });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sample packs", exact: true }).click();
+  await page.getByRole("button", { name: / Type$/ }).click();
+  await page.getByRole("option", { name: "Loops", exact: true }).click();
+  await page.getByRole("textbox", { name: "Search for sample packs" }).fill("concrete");
+
+  await expect(page.getByText("No matching packs yet.", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 packs found so far · scanned page 1 of 6")).toBeVisible();
+  await page.getByRole("button", { name: "Load more packs" }).click();
+  await expect(page.getByRole("button", { name: `Open pack ${drums}` })).toBeVisible();
+  await expect(page.getByText("1 pack found so far · scanned page 2 of 6")).toBeVisible();
+});
+
 test("back restores the list scroll position after opening a pack", async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 480 });
   await page.goto("/");
